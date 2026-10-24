@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dot\Validation;
 
 use Dot\Db\Db;
+use Dot\Fail;
 
 /** Máquina de estados de una columna: estado => estados a los que puede pasar ([] = final). Ver Rules. */
 final readonly class Transition
@@ -16,7 +17,7 @@ final readonly class Transition
 
     /** @param array<mixed> $steps */
     public function __construct(
-        public string $table, array $steps, public string $column = '', public string $key = 'id',
+        public string $table, array $steps, public string $column = 'status', public string $key = 'id',
         public string $idField = 'id',
     ) {
         $where = "Rules::transition('$table'" . ($column === '' ? '' : ", columna '$column'") . ')';
@@ -53,5 +54,37 @@ final readonly class Transition
         $to = is_scalar($value) ? (string) $value : get_debug_type($value);
         return $allowed === [] ? "'$from' es un estado final: no admite cambios."
             : "No se puede pasar de '$from' a '$to'. Permitidos: " . implode(', ', $allowed) . '.';
+    }
+
+    /**
+     * Cambio atómico: UPDATE … WHERE clave = ? AND columna IN (estados que pueden pasar a $to, y el propio $to).
+     * 422 si $to no es un estado, 404 si no hay fila y 409 si el estado ya no lo permite (otra petición ganó).
+     *
+     * @param array<string, mixed> $extra otras columnas a fijar en el mismo UPDATE
+     * @return array<string, mixed> la fila actualizada
+     */
+    public function apply(Db $db, int|string $id, string $to, array $extra = []): array
+    {
+        [$col, $table] = [$this->column, $this->table];
+        if ($col === '') {
+            throw new \LogicException("Rules::transition('$table'): apply() necesita la columna (tercer argumento)");
+        }
+        if (array_key_exists($col, $extra) || array_key_exists($this->key, $extra)) {
+            throw new \LogicException("apply() en $table: \$extra no puede llevar «{$col}» ni «{$this->key}»");
+        }
+        if (!isset($this->steps[$to])) {
+            $states = implode(', ', array_keys($this->steps));
+            throw Fail::invalid([$col => ["'$to' no es un estado; usa uno de: $states"]]);
+        }
+        $from = [...array_keys(array_filter($this->steps, fn (array $next) => in_array($to, $next, true))), $to];
+        $rows = $db->table($table)->where($this->key, $id)->whereIn($col, $from);
+        if ($rows->update([...$extra, $col => $to]) === 0) {
+            $row = $db->table($table)->find($id, $this->key) ?? throw Fail::notFound();
+            $current = $row[$col] ?? null;
+            $now = is_scalar($current) ? (string) $current : get_debug_type($current);
+            $message = "El estado cambió a '$now': no se puede pasar a '$to'.";
+            throw Fail::conflict($message, ['current' => $current, 'to' => $to]);
+        }
+        return $db->table($table)->find($id, $this->key) ?? throw Fail::notFound();
     }
 }

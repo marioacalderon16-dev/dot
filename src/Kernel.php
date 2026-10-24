@@ -8,6 +8,7 @@ use Dot\Auth\Authenticate;
 use Dot\Auth\Groups;
 use Dot\Auth\Jwt;
 use Dot\Db\Db;
+use Dot\Db\DbRules;
 use Dot\Http\Idempotency;
 use Dot\Http\Request;
 use Dot\Http\Response;
@@ -57,8 +58,9 @@ final readonly class Kernel
         $secret = ($env->get('JWT_SECRET') ?? '') !== '';
         $jwt = $jwt instanceof Jwt ? $jwt : ($secret ? Jwt::fromEnv($env, $debug) : null);
         $services = ['env' => $env, 'db' => $db, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
-        $rules = [...$db->rules(), ...self::rules("$root/config/rules.php", $db->rules())];
-        $validator = new Validator($rules, Db::ARITY);
+        $dbRules = new DbRules($db);
+        $rules = [...$dbRules->rules(), ...self::rules("$root/config/rules.php", $dbRules->rules())];
+        $validator = new Validator($rules, DbRules::ARITY, $dbRules->compile());
         $compile = fn (Endpoint $e): Endpoint => $groups->apply($e->compile($validator, array_keys($services)));
         $file = $cache ? "$root/var/cache/routes.php" : null;
         $router = Router::fromDirectory("$root/endpoints", $file, $freshRoutes ?? $debug, $compile, $services);
@@ -66,6 +68,7 @@ final readonly class Kernel
             throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
         }
         $auth = $jwt === null ? null : new Authenticate($jwt);
+        // La auditoría MCP firma los argumentos con una subclave derivada de JWT_SECRET o APP_KEY (Server::hmac).
         $key = $env->get('JWT_SECRET') ?: $env->get('APP_KEY') ?: '';
         $origins = array_values(array_filter(array_map(trim(...), explode(',', $env->get('MCP_ORIGINS') ?? ''))));
         $name = $env->get('APP_NAME') ?: 'dot';

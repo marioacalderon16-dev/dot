@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Dot\Validation;
 
-/** Reglas de un endpoint analizadas una sola vez, al cargar su archivo. */
+/**
+ * Reglas de un endpoint analizadas una sola vez, al cargar su archivo.
+ *
+ * @phpstan-type Known array<string, array{int, int}>
+ * @phpstan-type Compile array<string, \Closure(list<string>, list<string>): ?string>
+ */
 final readonly class Schema
 {
     private const string SPLIT = '~\|(?![^(]*\))~';
@@ -28,9 +33,11 @@ final readonly class Schema
 
     /**
      * @param array<mixed> $rules campo => 'required|string|max:20' o ['required', 'regex:~^(a|b)$~']
-     * @param array<string, array{int, int}> $known regla => [aridad mínima, máxima]
+     * @param Known $known regla => [aridad mínima, máxima]
+     * @param Compile $compile regla => comprobación al cargar (args, {params} de la ruta): mensaje o null
+     * @param list<string> $params
      */
-    public static function parse(array $rules, array $known): self
+    public static function parse(array $rules, array $known, array $compile = [], array $params = []): self
     {
         $fields = [];
         foreach ($rules as $name => $spec) {
@@ -41,7 +48,7 @@ final readonly class Schema
             if (str_starts_with($name, '_')) {
                 throw new \LogicException("el campo «{$name}» no puede empezar por _: esas claves están reservadas");
             }
-            $fields[$name] = self::field($name, $spec, $known);
+            $fields[$name] = self::field($name, $spec, [$known, $compile, $params]);
         }
         return new self($fields);
     }
@@ -49,8 +56,8 @@ final readonly class Schema
     /** @return array<string, array<string, mixed>> */
     public function toArray(): array { return array_map(fn (Field $f) => $f->toArray(), $this->fields); }
 
-    /** @param array<string, array{int, int}> $known */
-    private static function field(string $name, mixed $spec, array $known): Field
+    /** @param array{Known, Compile, list<string>} $ctx */
+    private static function field(string $name, mixed $spec, array $ctx): Field
     {
         $list = is_string($spec) ? preg_split(self::SPLIT, $spec, flags: PREG_SPLIT_NO_EMPTY) : $spec;
         $shape = "las reglas de «{$name}» deben ser una cadena 'required|string' o una lista de cadenas";
@@ -61,6 +68,9 @@ final readonly class Schema
         [$default, $type, $checks, $each] = [null, null, [], null];
         foreach ($list as $rule) {
             if ($rule instanceof Transition) {
+                if (!isset($ctx[0]['transition'])) {
+                    throw new \LogicException("Rules::transition() en «{$name}» necesita las reglas de DbRules");
+                }
                 $checks[] = ['transition', [$rule]];
                 continue;
             }
@@ -68,7 +78,7 @@ final readonly class Schema
                 throw new \LogicException($shape);
             }
             [$rule, $args] = self::split($rule);
-            self::check($name, $rule, $args, $known, is_string($spec));
+            self::check($name, $rule, $args, $ctx, is_string($spec));
             match ($rule) {
                 'required' => $required = true,
                 'optional' => $required = false,
@@ -76,11 +86,21 @@ final readonly class Schema
                 'trim' => $trim = true,
                 'default' => [$hasDefault, $default] = [true, $args[0]],
                 'string', 'integer', 'numeric', 'boolean', 'array' => $type = $rule,
-                'each' => $each = self::field("$name.*", preg_replace('~^\((.*)\)$~s', '$1', $args[0]), $known),
+                'each' => $each = self::field("$name.*", self::unwrap($args[0], $name), $ctx),
                 default => $checks[] = [$rule, $args],
             };
         }
         return new Field($name, $required, $nullable, $trim, $hasDefault, $default, $type, $checks, $each);
+    }
+
+    private static function unwrap(string $each, string $field): string
+    {
+        $inner = preg_replace('~^\((.*)\)$~s', '$1', $each);
+        if ($inner === null) {
+            $why = preg_last_error_msg();
+            throw new \LogicException("each en el campo «{$field}»: no se pudo leer «{$each}» ($why)");
+        }
+        return $inner;
     }
 
     /** @return array{string, list<string>} nombre de la regla y sus argumentos */
@@ -97,10 +117,11 @@ final readonly class Schema
 
     /**
      * @param list<string> $args
-     * @param array<string, array{int, int}> $known
+     * @param array{Known, Compile, list<string>} $ctx
      */
-    private static function check(string $field, string $rule, array $args, array $known, bool $inline): void
+    private static function check(string $field, string $rule, array $args, array $ctx, bool $inline): void
     {
+        [$known, $compile, $params] = $ctx;
         $where = "en el campo «{$field}»";
         if ($rule === 'transition') {
             throw new \LogicException("transition $where se declara con Rules::transition(), no como texto");
@@ -111,6 +132,10 @@ final readonly class Schema
         [$min, $max] = $known[$rule];
         if (count($args) < $min || count($args) > $max) {
             throw new \LogicException(self::arity($rule, $min, $max) . " ($where)");
+        }
+        $error = isset($compile[$rule]) ? $compile[$rule]($args, $params) : null;
+        if ($error !== null) {
+            throw new \LogicException("$error ($where)");
         }
         if (in_array($rule, ['min', 'max', 'between'], true)) {
             if (!array_all($args, fn (string $a) => is_numeric($a))) {

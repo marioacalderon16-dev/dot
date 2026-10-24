@@ -51,10 +51,13 @@ final readonly class Server
             $parse = json_last_error() !== JSON_ERROR_NONE;
             return self::reply(null, ['error' => $parse ? [-32700, 'Parse error'] : [-32600, 'Invalid Request']]);
         }
+        $id = $msg['id'] ?? null;
+        if (($msg['jsonrpc'] ?? null) !== '2.0' || !(is_int($id) || is_string($id) || $id === null)) {
+            return self::reply(null, ['error' => [-32600, 'Invalid Request']]);
+        }
         if (!array_key_exists('id', $msg)) {
             return new Response(202);
         }
-        $id = is_int($msg['id']) || is_string($msg['id']) ? $msg['id'] : null;
         $params = is_array($msg['params'] ?? null) ? $msg['params'] : [];
         try {
             return self::reply($id, ['result' => match ($method) {

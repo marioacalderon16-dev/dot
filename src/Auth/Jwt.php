@@ -26,9 +26,10 @@ final readonly class Jwt
             error_log('Dot\Auth\Jwt: JWT_SECRET mide menos de 32 bytes; fuera de debug no arrancaría');
         }
         $ttl = filter_var($env->get('JWT_TTL') ?? '3600', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        return is_int($ttl)
-            ? new self($secret, $env->get('JWT_ISSUER') ?: null, $env->get('JWT_AUDIENCE') ?: null, $ttl)
-            : throw new \LogicException('JWT_TTL debe ser un entero mayor que 0');
+        if (!is_int($ttl)) {
+            throw new \LogicException('JWT_TTL debe ser un entero mayor que 0');
+        }
+        return new self($secret, $env->get('JWT_ISSUER') ?: null, $env->get('JWT_AUDIENCE') ?: null, $ttl);
     }
 
     /**
@@ -39,9 +40,11 @@ final readonly class Jwt
     {
         $ttl ??= $this->ttl;
         $reserved = array_intersect(self::RESERVED, array_keys($extra));
-        if ($ttl <= 0 || $reserved !== []) {
-            throw new \LogicException($ttl <= 0 ? "el ttl debe ser > 0, es $ttl" : 'claims reservados en $extra: '
-                . implode(', ', $reserved));
+        if ($ttl <= 0) {
+            throw new \LogicException("el ttl debe ser > 0, es $ttl");
+        }
+        if ($reserved !== []) {
+            throw new \LogicException('claims reservados en $extra: ' . implode(', ', $reserved));
         }
         $now = $this->clock === null ? time() : ($this->clock)();
         $claims = ['sub' => $sub, 'roles' => $roles ?: null, 'iat' => $now, 'exp' => $now + $ttl,
@@ -60,20 +63,32 @@ final readonly class Jwt
         }
         [$header, $c, $leeway] = [self::segment($p[0]), self::segment($p[1]), $this->leeway];
         $now = $this->clock === null ? time() : ($this->clock)();
-        $aud = $c['aud'] ?? null;
         $why = match (true) {
             ($header['alg'] ?? null) !== 'HS256' => 'alg no admitido',
             array_key_exists('crit', $header) => 'crit no admitido',
             !hash_equals($this->sign("$p[0].$p[1]"), $p[2]) => 'firma no válida',
             !is_int($c['exp'] ?? null) => 'exp ausente o no entero',
             $now >= $c['exp'] + $leeway => 'token caducado',
-            isset($c['nbf']) && !(is_int($c['nbf']) && $now >= $c['nbf'] - $leeway) => 'token aún no válido (nbf)',
+            isset($c['nbf']) && !is_int($c['nbf']) => 'nbf no entero',
+            isset($c['nbf']) && $now < $c['nbf'] - $leeway => 'token aún no válido (nbf)',
+            isset($c['iat']) && !is_int($c['iat']) => 'iat no entero',
+            isset($c['iat']) && $c['iat'] > $now + $leeway => 'iat en el futuro',
             !is_int($c['sub'] ?? null) && (!is_string($c['sub'] ?? null) || $c['sub'] === '') => 'sub ausente',
             $this->issuer !== null && ($c['iss'] ?? null) !== $this->issuer => 'iss no válido',
-            $this->audience !== null && !in_array($this->audience, (array) $aud, true) => 'aud no válido',
+            $this->audience !== null && !$this->audience($c['aud'] ?? null) => 'aud no válido',
             default => null,
         };
         return $why === null ? $c : throw new \UnexpectedValueException($why);
+    }
+
+    /** aud: el string configurado o una lista de strings que lo contenga; un objeto u otro tipo no vale. */
+    private function audience(mixed $aud): bool
+    {
+        if (is_string($aud)) {
+            return $aud === $this->audience;
+        }
+        $list = is_array($aud) && array_is_list($aud) && array_all($aud, fn (mixed $a) => is_string($a));
+        return $list && in_array($this->audience, $aud, true);
     }
 
     /** La firma se compara codificada: solo vale la forma canónica. */

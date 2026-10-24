@@ -4,19 +4,15 @@ declare(strict_types=1);
 
 namespace Dot\Db;
 
-use Dot\Fail;
-use Dot\Validation\Transition;
-
 /**
  * PDO perezoso (pgsql o sqlite). Conexión → 503 (causa en previous, visible en debug), UNIQUE/FK → 409,
- * NOT NULL/CHECK → 422; si se pierde la conexión fuera de una transacción, reintenta una vez.
+ * NOT NULL/CHECK → 422 (Errors); si se pierde la conexión fuera de una transacción, reintenta una vez.
+ * Las reglas unique, exists y transition están en DbRules.
  *
  * @phpstan-type Row array<string, mixed>
- * @phpstan-type Rule \Closure(mixed, list<mixed>, string, array<mixed>): ?string
  */
 final class Db
 {
-    public const array ARITY = ['unique' => [2, 3], 'exists' => [2, 2], 'transition' => [1, 1]]; // [mín, máx]
     private const string NOT_SCALAR = 'binding %d no escalar (%s): usa json_encode() para guardarlo como texto';
 
     private ?\PDO $pdo = null;
@@ -64,6 +60,8 @@ final class Db
     /** @return array{driver: string, host: string} nunca usuario ni clave */
     public function __debugInfo(): array { return ['driver' => $this->driver(), 'host' => $this->host()]; }
 
+    private function host(): string { return Errors::host($this->dsn, $this->driver()); }
+
     /**
      * @param list<mixed> $bindings
      * @return list<Row>
@@ -79,7 +77,11 @@ final class Db
      * @param list<mixed> $b
      * @return Row|null
      */
-    public function rawFirst(string $sql, array $b = []): ?array { return $this->raw($sql, $b)[0] ?? null; }
+    public function rawFirst(string $sql, array $b = []): ?array
+    {
+        $rows = $this->raw($sql, $b);
+        return $rows[0] ?? null;
+    }
 
     /** Varias sentencias sin bindings (migraciones). */
     public function exec(string $sql): int { return $this->guard(fn (\PDO $pdo): int => $pdo->exec($sql) ?: 0); }
@@ -142,30 +144,6 @@ final class Db
         });
     }
 
-    /** @return array<string, Rule> unique:tabla,columna[,colExcept], exists:tabla,columna y transition (Rules) */
-    public function rules(): array
-    {
-        return [
-            'unique' => fn (mixed $v, array $a, string $f, array $d): ?string
-                => $this->found($a, $f, $v, $d) ? 'El campo :field ya está en uso' : null,
-            'exists' => fn (mixed $v, array $a, string $f): ?string
-                => $this->found($a, $f, $v) ? null : 'El campo :field no existe',
-            'transition' => fn (mixed $v, array $a, string $f, array $d): ?string
-                => ($t = $a[0] ?? null) instanceof Transition ? $t->check($this, $v, $f, $d) : null,
-        ];
-    }
-
-    /**
-     * @param array<mixed> $args tabla, columna y columna cuyo valor en $data se excluye (la propia fila)
-     * @param array<mixed> $data
-     */
-    private function found(array $args, string $field, mixed $value, array $data = []): bool
-    {
-        [$table, $col, $except] = [$args[0] ?? '', $args[1] ?? $field, $args[2] ?? null];
-        $q = $this->table(is_string($table) ? $table : '')->where(is_string($col) ? $col : $field, $value);
-        return (is_string($except) && isset($data[$except]) ? $q->where($except, '!=', $data[$except]) : $q)->exists();
-    }
-
     /**
      * Dos intentos si se pierde la conexión fuera de transacción; traduce el resto de errores.
      * @template R
@@ -178,11 +156,11 @@ final class Db
             try {
                 return $op($this->pdo());
             } catch (\PDOException $e) {
-                if (!self::lost($e)) {
-                    throw $this->translate($e);
+                if (!Errors::lost($e)) {
+                    throw Errors::translate($e, $this->driver() === 'pgsql');
                 }
                 $this->pdo = null;
-                $this->depth + $try > 0 && throw self::unavailable('conexión perdida: SQLSTATE ' . self::state($e));
+                $this->depth + $try > 0 && throw Errors::unavailable('conexión perdida: SQLSTATE ' . Errors::state($e));
             }
         }
     }
@@ -194,7 +172,7 @@ final class Db
         }
         if ($this->dsn === '') {
             error_log("Dot\\Db: $this->cause");
-            throw self::unavailable($this->cause);
+            throw Errors::unavailable($this->cause);
         }
         $options = [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC];
         $options += [\PDO::ATTR_STRINGIFY_FETCHES => false];
@@ -206,45 +184,10 @@ final class Db
                 $this->dsn !== 'sqlite::memory:' && $pdo->exec('PRAGMA journal_mode = WAL');
             }
         } catch (\PDOException $e) {
-            $cause = sprintf('no se pudo conectar (SQLSTATE %s, host %s)', self::state($e), $this->host());
+            $cause = sprintf('no se pudo conectar (SQLSTATE %s, host %s)', Errors::state($e), $this->host());
             error_log("Dot\\Db: $cause");
-            throw self::unavailable($cause);
+            throw Errors::unavailable($cause);
         }
         return $this->pdo = $pdo;
-    }
-
-    private function host(): string
-    {
-        return preg_match('~host=([^;]+)~', $this->dsn, $m) === 1 ? $m[1] : $this->driver();
-    }
-
-    private function translate(\PDOException $e): \Throwable
-    {
-        [$state, $pg, $msg] = [self::state($e), $this->driver() === 'pgsql', $e->getMessage()];
-        $sqlite = fn (string $re): bool => $state === '23000' && preg_match($re, $msg) === 1;
-        if ($pg ? in_array($state, ['23505', '23503'], true) : $sqlite('~UNIQUE|FOREIGN KEY~')) {
-            return Fail::conflict('Conflict');
-        }
-        if ($pg ? in_array($state, ['23502', '23514'], true) : $sqlite('~NOT NULL|CHECK constraint~')) {
-            return new Fail(422, 'invalid', 'Unprocessable Content');
-        }
-        return $e;
-    }
-
-    private static function lost(\PDOException $e): bool
-    {
-        $state = self::state($e);
-        return str_starts_with($state, '08') || in_array($state, ['57P01', '57P02', '57P03'], true)
-            || str_contains($e->getMessage(), 'server closed the connection');
-    }
-
-    private static function state(\PDOException $e): string
-    {
-        return is_string($state = $e->errorInfo[0] ?? null) ? $state : (string) $e->getCode();
-    }
-
-    private static function unavailable(string $cause): Fail
-    {
-        return new Fail(503, 'database_unavailable', 'Database unavailable', previous: new \RuntimeException($cause));
     }
 }

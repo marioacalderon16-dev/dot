@@ -36,7 +36,10 @@ final readonly class Groups
     public static function fromFile(string $file): self
     {
         $config = is_file($file) ? require $file : [];
-        return is_array($config) ? new self($config) : throw new \LogicException("$file debe devolver un array");
+        if (!is_array($config)) {
+            throw new \LogicException("$file debe devolver un array");
+        }
+        return new self($config);
     }
 
     /** @return list<string>|null */
@@ -60,6 +63,10 @@ final readonly class Groups
             : throw new \LogicException("el grupo debe ser un string, p. ej. ->group('admin')");
         if ($roles === null && $e->guard !== null) {
             throw new \LogicException("->guard() en una ruta pública (grupo '$group'): usa un grupo con auth");
+        }
+        if ($roles === null && isset($e->meta['idempotent'])) {
+            throw new \LogicException("->idempotent() necesita una ruta con auth: los anónimos compartirían las claves"
+                . " ($e->method $e->path, grupo '$group')");
         }
         return $e->with('group', $group)->with('roles', $roles);
     }

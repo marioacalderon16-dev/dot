@@ -73,16 +73,25 @@ final readonly class Query
         return $this->clause($this->id($col, 'whereNull') . ($not ? ' IS NOT NULL' : ' IS NULL'), []);
     }
 
-    /** @param 'asc'|'desc' $dir */
+    /** @param string $dir asc o desc, sin distinguir mayúsculas */
     #[\NoDiscard] public function orderBy(string $col, string $dir = 'asc'): self
     {
-        $order = $this->id($col, 'orderBy') . ($dir === 'desc' ? ' DESC' : ' ASC');
-        return clone($this, ['orders' => [...$this->orders, $order]]);
+        $upper = strtoupper($dir);
+        if ($upper !== 'ASC' && $upper !== 'DESC') {
+            throw new \LogicException("$this->table->orderBy($col): dirección «{$dir}», usa asc o desc");
+        }
+        return clone($this, ['orders' => [...$this->orders, $this->id($col, 'orderBy') . " $upper"]]);
     }
 
-    #[\NoDiscard] public function limit(int $n): self { return clone($this, ['limit' => max(0, $n)]); }
+    #[\NoDiscard] public function limit(int $n): self { return clone($this, ['limit' => $this->natural($n, 'limit')]); }
 
-    #[\NoDiscard] public function offset(int $n): self { return clone($this, ['offset' => max(0, $n)]); }
+    #[\NoDiscard] public function offset(int $n): self
+    {
+        return clone($this, ['offset' => $this->natural($n, 'offset')]);
+    }
+
+    /** Identificador válido para Query: col o tabla.col. */
+    public static function isIdent(string $name): bool { return preg_match(self::IDENT, $name) === 1; }
 
     /** @return list<Row> $cols: `*`, `col`, `tabla.col` o `col AS alias`, separadas por comas */
     public function get(string $cols = '*'): array
@@ -138,7 +147,9 @@ final readonly class Query
     /** @param array<mixed> $set columna => valor */
     public function update(array $set): int
     {
-        $this->wheres === [] && throw new \LogicException("update() sin where en $this->table: usa updateAll()");
+        if ($this->wheres === []) {
+            throw new \LogicException("update() sin where en $this->table: usa updateAll()");
+        }
         return $this->updateAll($set);
     }
 
@@ -155,7 +166,9 @@ final readonly class Query
 
     public function delete(): int
     {
-        $this->wheres === [] && throw new \LogicException("delete() sin where en $this->table: usa deleteAll()");
+        if ($this->wheres === []) {
+            throw new \LogicException("delete() sin where en $this->table: usa deleteAll()");
+        }
         return $this->deleteAll();
     }
 
@@ -201,6 +214,14 @@ final readonly class Query
         return implode(', ', array_map($one, array_map(trim(...), explode(',', $cols))));
     }
 
+    private function natural(int $n, string $method): int
+    {
+        if ($n < 0) {
+            throw new \LogicException("$this->table->$method($n): no puede ser negativo");
+        }
+        return $n;
+    }
+
     /** Identificador escrito por el desarrollador: uno inválido es un bug (LogicException). */
     private function id(string $name, string $method): string
     {
@@ -218,7 +239,7 @@ final readonly class Query
 
     private static function quote(int|string $name): ?string
     {
-        $valid = is_string($name) && preg_match(self::IDENT, $name) === 1;
+        $valid = is_string($name) && self::isIdent($name);
         return $valid ? '"' . str_replace('.', '"."', $name) . '"' : null;
     }
 }

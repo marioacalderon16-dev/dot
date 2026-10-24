@@ -14,6 +14,7 @@ use Dot\Http\Response;
  * y deja los datos validados en el atributo `dot.input`.
  *
  * @phpstan-type Rule \Closure(mixed $value, list<mixed> $args, string $field, array<mixed> $data): ?string
+ * @phpstan-type Compile \Closure(list<string> $args, list<string> $params): ?string
  */
 final readonly class Validator
 {
@@ -45,37 +46,12 @@ final readonly class Validator
 
     private const string UUID = '~^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$~i';
 
-    private const array MESSAGES = [
-        'required' => 'El campo :field es obligatorio',
-        'string' => 'El campo :field debe ser texto',
-        'integer' => 'El campo :field debe ser un número entero',
-        'numeric' => 'El campo :field debe ser un número',
-        'boolean' => 'El campo :field debe ser verdadero o falso',
-        'array' => 'El campo :field debe ser una lista',
-        'email' => 'El campo :field debe ser un email válido',
-        'url' => 'El campo :field debe ser una URL válida',
-        'uuid' => 'El campo :field debe ser un UUID válido',
-        'date' => 'El campo :field debe ser una fecha válida (AAAA-MM-DD o ISO 8601)',
-        'min.string' => 'El campo :field debe tener al menos :min caracteres',
-        'min.numeric' => 'El campo :field debe ser al menos :min',
-        'min.array' => 'El campo :field debe tener al menos :min elementos',
-        'max.string' => 'El campo :field debe tener como máximo :max caracteres',
-        'max.numeric' => 'El campo :field no puede ser mayor que :max',
-        'max.array' => 'El campo :field debe tener como máximo :max elementos',
-        'between.string' => 'El campo :field debe tener entre :min y :max caracteres',
-        'between.numeric' => 'El campo :field debe estar entre :min y :max',
-        'between.array' => 'El campo :field debe tener entre :min y :max elementos',
-        'in' => 'El campo :field debe ser uno de: :values',
-        'not_in' => 'El campo :field no puede ser: :values',
-        'regex' => 'El campo :field no tiene el formato correcto',
-        'confirmed' => 'La confirmación del campo :field no coincide',
-    ];
-
     /**
      * @param array<string, Rule> $custom reglas extra: devuelven el mensaje de error o null
      * @param array<string, array{int, int}> $arity aridad [mín, máx] de las custom; sin entrada no hay límite
+     * @param array<string, Compile> $compile comprobaciones al cargar (args y {params} de la ruta): error o null
      */
-    public function __construct(private array $custom = [], private array $arity = [])
+    public function __construct(private array $custom = [], private array $arity = [], private array $compile = [])
     {
         foreach (array_keys($custom) as $name) {
             if (isset(self::RULES[$name])) {
@@ -84,11 +60,15 @@ final readonly class Validator
         }
     }
 
-    /** @param array<mixed> $rules campo => 'required|string|max:20' o lista de reglas */
-    public function schema(array $rules): Schema
+    /**
+     * @param array<mixed> $rules campo => 'required|string|max:20' o lista de reglas
+     * @param list<string> $params {parámetros} del path de la ruta
+     */
+    public function schema(array $rules, array $params = []): Schema
     {
         $custom = array_map(fn () => [0, PHP_INT_MAX], $this->custom);
-        return Schema::parse($rules, [...self::RULES, ...$custom, ...array_intersect_key($this->arity, $custom)]);
+        $known = [...self::RULES, ...$custom, ...array_intersect_key($this->arity, $custom)];
+        return Schema::parse($rules, $known, array_intersect_key($this->compile, $custom), $params);
     }
 
     /**
@@ -138,7 +118,7 @@ final readonly class Validator
         }
         if (!$present || $value === null || $value === '' || $value === []) {
             if ($f->required) {
-                $errors[$key][] = self::message('required', $key);
+                $errors[$key][] = Messages::get('required', $key);
                 return [false, null];
             }
             return [$present && $f->nullable && ($value === null || $value === ''), null];
@@ -146,7 +126,7 @@ final readonly class Validator
         if ($f->type !== null) {
             [$ok, $value] = self::cast($f->type, $value);
             if (!$ok) {
-                $errors[$key][] = self::message($f->type, $key);
+                $errors[$key][] = Messages::get($f->type, $key);
                 return [false, null];
             }
         }
@@ -156,9 +136,11 @@ final readonly class Validator
             }
         }
         foreach ($f->checks as [$rule, $args]) {
-            $error = isset($this->custom[$rule])
-                ? $this->custom[$rule]($value, $args, $key, $input)
-                : self::check($rule, array_values(array_filter($args, is_string(...))), $value, $key, $input);
+            if (isset($this->custom[$rule])) {
+                $error = $this->custom[$rule]($value, $args, $key, $input);
+            } else {
+                $error = self::check($rule, array_values(array_filter($args, is_string(...))), $value, $key, $input);
+            }
             if ($error !== null) {
                 $errors[$key][] = strtr($error, [':field' => $key]);
             }
@@ -228,13 +210,7 @@ final readonly class Validator
             ':max' => $args[$rule === 'max' ? 0 : 1] ?? '',
             ':values' => implode(', ', $args),
         ];
-        return self::message($key, $field, $replace);
-    }
-
-    /** @param array<string, string> $replace */
-    private static function message(string $key, string $field, array $replace = []): string
-    {
-        return strtr(self::MESSAGES[$key] ?? 'El campo :field no es válido', [':field' => $field, ...$replace]);
+        return Messages::get($key, $field, $replace);
     }
 
     private static function date(string $value): bool

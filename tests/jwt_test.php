@@ -64,11 +64,19 @@ return [
         $reject($forge($hs, ['sub' => 1, 'exp' => $now - 30]), 'token caducado');
         T::same($now - 29, $jwt->decode($forge($hs, ['sub' => 1, 'exp' => $now - 29]))['exp']);
         $reject($forge($hs, ['sub' => 1, 'exp' => $now + 99, 'nbf' => $now + 31]), 'token aún no válido (nbf)');
-        $reject($forge($hs, ['sub' => 1, 'exp' => $now + 99, 'nbf' => 'ya']), 'token aún no válido (nbf)');
+        $reject($forge($hs, ['sub' => 1, 'exp' => $now + 99, 'nbf' => 'ya']), 'nbf no entero');
         foreach ([null, '', ['x'], 1.5] as $sub) {
             $reject($forge($hs, ['sub' => $sub, 'exp' => $now + 99]), 'sub ausente');
         }
         $reject($forge($hs, ['exp' => $now + 99]), 'sub ausente');
+    },
+    'iat: no entero o en el futuro se rechaza; dentro del margen vale' => function () use ($forge, $reject, $hs, $now, $jwt): void {
+        $ok = ['sub' => 1, 'exp' => $now + 99];
+        $reject($forge($hs, [...$ok, 'iat' => '1']), 'iat no entero');
+        $reject($forge($hs, [...$ok, 'iat' => 1.5]), 'iat no entero');
+        $reject($forge($hs, [...$ok, 'iat' => $now + 31]), 'iat en el futuro');
+        T::same($now + 30, $jwt->decode($forge($hs, [...$ok, 'iat' => $now + 30]))['iat']);
+        $reject($forge($hs, [...$ok, 'nbf' => 1.5]), 'nbf no entero');
     },
     'iss y aud' => function () use ($forge, $reject, $hs, $now): void {
         $strict = new Jwt(SECRET, 'dot', 'web', clock: fn () => $now);
@@ -78,6 +86,9 @@ return [
         $reject($forge($hs, [...$ok, 'aud' => 'cli']), 'aud no válido', $strict);
         $reject($forge($hs, [...$ok, 'aud' => [['web']]]), 'aud no válido', $strict);
         T::same(['x', 'web'], $strict->decode($forge($hs, [...$ok, 'aud' => ['x', 'web']]))['aud']);
+        foreach ([['k' => 'web'], ['x' => 'a', 'y' => 'web'], [1 => 'web'], ['web', 5], 5, true, null] as $aud) {
+            $reject($forge($hs, [...$ok, 'aud' => $aud]), 'aud no válido', $strict);
+        }
     },
     'fromEnv: secreto corto lanza fuera de debug y en debug avisa sin mostrarlo' => function (): void {
         $short = new Env(['JWT_SECRET' => 'cortito123', 'JWT_AUDIENCE' => 'app', 'JWT_TTL' => '60']);

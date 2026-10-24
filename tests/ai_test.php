@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Dot\Auth\Jwt;
 use Dot\Db\Db;
+use Dot\Db\DbRules;
 use Dot\Endpoint;
 use Dot\Env;
+use Dot\Fail;
 use Dot\Http\Idempotency;
 use Dot\Http\Request;
 use Dot\Http\Response;
@@ -71,11 +73,11 @@ function aiBearer(array $roles = [], array $extra = [], string $sub = 'u1'): arr
 
 /**
  * @param array<mixed> $json
- * @param array<string, string> $headers
+ * @param array<string, string> $headers sin ellos va con el token de u1 (->idempotent() exige auth)
  */
 function aiPost(Kernel $k, string $uri, array $json, string $key, array $headers = []): Response
 {
-    return $k->handle(Request::create('POST', $uri, $json, ['Idempotency-Key' => $key, ...$headers]));
+    return $k->handle(Request::create('POST', $uri, $json, ['Idempotency-Key' => $key, ...($headers ?: aiBearer())]));
 }
 
 /** Navega un valor decodificado sin romper si falta algo. */
@@ -86,6 +88,32 @@ $at = function (mixed $v, int|string ...$keys): mixed {
     return $v;
 };
 $hits = fn (Db $db): int => $db->table('hits')->count();
+/** apply(): permitido, denegado (409 con current), carrera, 404, 422 y $extra con la columna de estado */
+$applies = function (Db $db) use ($at): void {
+    $db->exec("DROP TABLE IF EXISTS dot_orders; CREATE TABLE dot_orders (id INT PRIMARY KEY, status TEXT, note TEXT);
+        INSERT INTO dot_orders VALUES (1, 'pending', NULL), (2, 'pending', NULL), (3, 'delivered', NULL)");
+    $flow = Rules::transition('dot_orders', ['pending' => ['paid', 'cancelled'], 'paid' => ['shipped'],
+        'shipped' => ['delivered'], 'delivered' => [], 'cancelled' => []], 'status');
+    $fail = fn (Closure $fn): Fail => ($e = T::throws(Fail::class, $fn)) instanceof Fail ? $e : throw new LogicException();
+    T::same(['id' => 1, 'status' => 'paid', 'note' => 'ok'], $flow->apply($db, 1, 'paid', ['note' => 'ok']));
+    T::same('paid', $at($flow->apply($db, 1, 'paid'), 'status'), 'mismo estado = sin cambio');
+    $denied = $fail(fn () => $flow->apply($db, 3, 'paid'));
+    T::same([409, "El estado cambió a 'delivered': no se puede pasar a 'paid'.", ['current' => 'delivered', 'to' => 'paid']],
+        [$denied->status, $denied->getMessage(), $denied->details]);
+    T::same([null, null], [$flow->check($db, 'paid', 'status', ['id' => 2]), $flow->check($db, 'cancelled', 'status', ['id' => 2])]);
+    T::same('paid', $at($flow->apply($db, 2, 'paid'), 'status'), 'la primera gana');
+    $race = $fail(fn () => $flow->apply($db, 2, 'cancelled'));
+    T::same([409, ['current' => 'paid', 'to' => 'cancelled']], [$race->status, $race->details]);
+    T::same('paid', $db->table('dot_orders')->find(2)['status'] ?? null);
+    T::same(404, $fail(fn () => $flow->apply($db, 99, 'paid'))->status);
+    $bad = $fail(fn () => $flow->apply($db, 1, 'lost'));
+    T::same([422, ['status']], [$bad->status, array_keys($bad->details)]);
+    T::throws(LogicException::class, fn () => $flow->apply($db, 1, 'shipped', ['status' => 'delivered']));
+    T::throws(LogicException::class, fn () => $flow->apply($db, 1, 'shipped', ['id' => 5]));
+    T::throws(LogicException::class, fn () => Rules::transition('dot_orders', ['a' => []], '')->apply($db, 1, 'a'));
+    T::same('paid', $db->table('dot_orders')->find(1)['status'] ?? null, 'nada cambió tras los fallos');
+    $db->exec('DROP TABLE dot_orders');
+};
 
 return [
     'jsonschema: tipos, formatos, límites, regex, nullable, each, default y params' => function () use ($at): void {
@@ -146,6 +174,13 @@ return [
         T::same(-32700, $at($raw('{bad'), 'error', 'code'));
         T::same(-32600, $at($raw('[{"jsonrpc":"2.0","id":1,"method":"ping"}]'), 'error', 'code'));
         T::same(-32600, $at($raw('{"id":1}'), 'error', 'code'));
+        T::same(-32600, $at($raw('{"id":1,"method":"ping"}'), 'error', 'code'), 'sin jsonrpc');
+        T::same(-32600, $at($raw('{"jsonrpc":"1.0","id":1,"method":"ping"}'), 'error', 'code'));
+        foreach (['{"a":1}', '[1]', '1.5', 'true'] as $id) {
+            $r = $raw('{"jsonrpc":"2.0","id":' . $id . ',"method":"ping"}');
+            T::same([-32600, null], [$at($r, 'error', 'code'), $at($r, 'id')], "id $id");
+        }
+        T::same('a', $at($raw('{"jsonrpc":"2.0","id":"a","method":"ping"}'), 'id'));
         T::same(-32601, $at(aiRpc($k, 'nope'), 'error', 'code'));
         T::same(405, $k->handle(Request::create('GET', '/mcp'))->status);
         $evil = Request::create('POST', '/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping'], ['Origin' => 'https://evil.test']);
@@ -156,10 +191,10 @@ return [
     'mcp: list filtra por token y rol; oculta = desconocida' => function () use ($at): void {
         [$k] = aiBoot();
         $names = fn (mixed $r): array => array_column(is_array($t = $at($r, 'result', 'tools')) ? $t : [], 'name');
-        T::same(['post_items', 'create_order', 'get_orders_by_id'], $names(aiRpc($k, 'tools/list')));
+        T::same(['post_items', 'get_orders_by_id'], $names(aiRpc($k, 'tools/list')));
         T::same(['post_guarded', 'post_items', 'create_order', 'get_orders_by_id'], $names(aiRpc($k, 'tools/list', [], aiBearer())));
         T::true(in_array('get_admin_stats', $names(aiRpc($k, 'tools/list', [], aiBearer(['admin']))), true));
-        $tool = $at(aiRpc($k, 'tools/list'), 'result', 'tools', 1);
+        $tool = $at(aiRpc($k, 'tools/list', [], aiBearer()), 'result', 'tools', 2);
         T::same(['Crear', 'Crea un pedido'], [$at($tool, 'title'), $at($tool, 'description')]);
         T::same(['qty'], $at($tool, 'inputSchema', 'required'));
         T::true(is_array($at($tool, 'inputSchema', 'properties', 'idempotency_key')));
@@ -167,7 +202,7 @@ return [
         $unknown = aiRpc($k, 'tools/call', ['name' => 'nope']);
         T::same([-32602, 'Unknown tool: get_admin_stats'], [$at($hidden, 'error', 'code'), $at($hidden, 'error', 'message')]);
         T::same('Unknown tool: nope', $at($unknown, 'error', 'message'));
-        T::same(401, $k->handle(Request::create('POST', '/mcp', ['id' => 1, 'method' => 'tools/list'], ['Authorization' => 'Bearer x']))->status);
+        T::same(401, $k->handle(Request::create('POST', '/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], ['Authorization' => 'Bearer x']))->status);
         $bad = fn (string $tool): Response => $k->handle(Request::create('POST', '/mcp', ['jsonrpc' => '2.0', 'id' => 1,
             'method' => 'tools/call', 'params' => ['name' => $tool]], ['Authorization' => 'Bearer x']));
         T::same([401, $bad('nope')->body], [$bad('get_admin_stats')->status, $bad('get_admin_stats')->body]);
@@ -216,8 +251,8 @@ return [
     },
     'idempotencia: sin cabecera, replay, mismatch, por usuario y vía MCP' => function () use ($hits, $at): void {
         [$k, $db] = aiBoot();
-        $k->handle(Request::create('POST', '/orders', ['qty' => 1]));
-        $k->handle(Request::create('POST', '/orders', ['qty' => 1]));
+        $k->handle(Request::create('POST', '/orders', ['qty' => 1], aiBearer()));
+        $k->handle(Request::create('POST', '/orders', ['qty' => 1], aiBearer()));
         T::same(2, $hits($db));
         $first = aiPost($k, '/orders', ['qty' => 2], 'k1');
         $again = aiPost($k, '/orders', ['qty' => 2], 'k1');
@@ -239,14 +274,14 @@ return [
         T::same(['user' => 'b', 'n' => 8], $b->data());
         T::same('true', aiPost($k, '/notes', [], 'n', aiBearer(sub: 'b'))->header('idempotent-replayed'));
         $args = ['qty' => 4, 'idempotency_key' => 'mcp-1'];
-        aiRpc($k, 'tools/call', ['name' => 'create_order', 'arguments' => $args]);
-        $r = aiRpc($k, 'tools/call', ['name' => 'create_order', 'arguments' => $args]);
+        aiRpc($k, 'tools/call', ['name' => 'create_order', 'arguments' => $args], aiBearer());
+        $r = aiRpc($k, 'tools/call', ['name' => 'create_order', 'arguments' => $args], aiBearer());
         T::same([9, 4], [$hits($db), $at($r, 'result', 'structuredContent', 'qty')]);
     },
     'idempotencia: en curso 409, reserva colgada se recupera, 5xx no se guarda' => function () use ($hits): void {
         [$k, $db] = aiBoot();
         aiPost($k, '/orders', ['qty' => 1], 'warm');
-        $id = hash('sha256', Idempotency::canonical(['POST', '/orders', 'anon', 'busy']));
+        $id = hash('sha256', Idempotency::canonical(['POST', '/orders', 'u1', 'busy']));
         $fp = hash('sha256', Idempotency::canonical(['qty' => 1]));
         $db->run('INSERT INTO dot_idempotency ("key", fp, status, created, expires) VALUES (?, ?, 0, ?, ?)', [$id, $fp, time(), time() + 99]);
         $busy = aiPost($k, '/orders', ['qty' => 1], 'busy');
@@ -260,6 +295,12 @@ return [
     'idempotencia: en GET falla al cargar' => function (): void {
         $m = T::throws(LogicException::class, fn () => Endpoint::get('/x', fn () => 1)->idempotent()->compile(new Validator()));
         T::true(str_contains($m->getMessage(), 'solo vale en POST y PATCH'));
+    },
+    'idempotencia: en una ruta pública falla al cargar' => function (): void {
+        $root = aiRoot(['p' => "return Endpoint::post('/p', fn () => 1)->group('public')->idempotent();"]);
+        $env = new Env(['JWT_SECRET' => 'una-clave-de-pruebas-de-32-bytes!']);
+        $m = T::throws(LogicException::class, fn () => Kernel::boot($root, true, ['env' => $env, 'db' => Db::memory()]))->getMessage();
+        T::true(str_contains($m, '->idempotent() necesita una ruta con auth: los anónimos compartirían las claves'), $m);
     },
     'idempotencia: Postgres (DATABASE_URL_TEST)' => function (): void {
         $url = getenv('DATABASE_URL_TEST');
@@ -280,20 +321,32 @@ return [
     'transition: permitida, denegada, final, sin fila y mapa malo' => function () use ($at): void {
         [$k] = aiBoot();
         $patch = fn (int $id, string $to): Response => $k->handle(Request::create('PATCH', "/orders/$id", ['status' => $to]));
-        T::same(200, $patch(1, 'paid')->status);
         $denied = $patch(1, 'shipped');
         T::same(["No se puede pasar de 'pending' a 'shipped'. Permitidos: paid, cancelled."], $at($denied->data(), 'error', 'details', 'status'));
+        $paid = $patch(1, 'paid');
+        T::same([200, 'paid'], [$paid->status, $at($paid->data(), 'status')], 'el handler aplica el cambio');
         T::same(["'delivered' es un estado final: no admite cambios."], $at($patch(2, 'paid')->data(), 'error', 'details', 'status'));
         T::same(200, $patch(2, 'delivered')->status, 'mismo estado');
-        T::same(200, $patch(99, 'shipped')->status, 'sin fila la regla no decide');
+        T::same(404, $patch(99, 'shipped')->status, 'sin fila la regla no decide; apply da 404');
         $bad = [['a' => ['b']], ['a' => ['a'], 'b' => []], ['a' => ['b'], 'b' => ['a']], ['a' => 'b', 'b' => []]];
         foreach ($bad as $steps) {
             T::throws(LogicException::class, fn () => Rules::transition('orders', $steps));
         }
         T::throws(LogicException::class, fn () => Rules::transition('orders; drop', ['a' => []]));
         $db = Db::memory();
-        $schema = new Validator($db->rules(), Db::ARITY)->schema(['s' => ['string', Rules::transition('t', ['a' => ['b'], 'b' => []])]]);
+        $schema = new Validator(new DbRules($db)->rules(), DbRules::ARITY, new DbRules($db)->compile())->schema(['s' => ['string', Rules::transition('t', ['a' => ['b'], 'b' => []])]]);
         T::same(['type' => 'string', 'enum' => ['a', 'b']], $at(JsonSchema::object($schema), 'properties', 's'));
-        T::throws(LogicException::class, fn () => new Validator($db->rules(), Db::ARITY)->schema(['s' => 'transition:x']));
+        T::throws(LogicException::class, fn () => new Validator(new DbRules($db)->rules(), DbRules::ARITY, new DbRules($db)->compile())->schema(['s' => 'transition:x']));
+        $m = T::throws(LogicException::class, fn () => new Validator()->schema(['s' => [Rules::transition('t', ['a' => []])]]))->getMessage();
+        T::true(str_contains($m, 'DbRules'), $m);
+        $rule = new DbRules($db)->rules()['transition'];
+        T::throws(LogicException::class, fn () => $rule('a', ['no'], 's', []));
+    },
+    'transition: apply atómico en SQLite' => fn () => $applies(Db::memory()),
+    'transition: apply atómico en Postgres (DATABASE_URL_TEST)' => function () use ($applies): void {
+        $url = getenv('DATABASE_URL_TEST');
+        if (is_string($url) && $url !== '' && extension_loaded('pdo_pgsql')) {
+            $applies(Db::fromUrl($url));
+        }
     },
 ];

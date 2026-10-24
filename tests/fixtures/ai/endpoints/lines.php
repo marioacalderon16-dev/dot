@@ -9,4 +9,4 @@ use Dot\Endpoint;
 return Endpoint::post('/carts/{id}/lines', function (array $in) use ($db): array {
     $db->run('INSERT INTO hits (n) VALUES (1)');
     return ['cart' => $in['id'], 'n' => $db->table('hits')->count()];
-})->group('public')->idempotent();
+})->group('authenticated')->idempotent();

@@ -3,13 +3,16 @@
 declare(strict_types=1);
 
 use Dot\Db\Db;
+use Dot\Db\DbRules;
 use Dot\Db\Migrator;
+use Dot\Endpoint;
 use Dot\Fail;
 use Dot\Http\Request;
 use Dot\Kernel;
 use Dot\Cli\Testing\Failure;
 use Dot\Tests\Fixture\FlakyPdo;
 use Dot\Cli\Testing\T;
+use Dot\Validation\Validator;
 
 ini_set('error_log', '/dev/null');
 $fixtures = __DIR__ . '/fixtures';
@@ -119,6 +122,8 @@ $tests = [
         T::same('carla@x.co', $users->where('name', null)->value('email'));
         T::same(['bea@x.co'], array_column($users->where(['name' => 'bea', 'id' => 2])->get('email'), 'email'));
         T::same(['bea', 'ana'], array_column($users->where('name', 'like', '%a')->orderBy('id', 'desc')->get(), 'name'));
+        T::same(['bea', 'ana'], array_column($users->where('name', 'like', '%a')->orderBy('id', 'DESC')->get(), 'name'));
+        T::same([1, 2], array_column($users->orderBy('id', 'Asc')->limit(2)->offset(0)->get('id'), 'id'));
         T::same(0, $users->whereIn('id', [])->count());
         T::same([1, 3], array_column($users->whereIn('users.id', [1, 3])->get('id'), 'id'));
         T::same(1, $users->whereNull('name')->count());
@@ -142,6 +147,10 @@ $tests = [
         T::true(str_contains($m, 'usa json_encode()'), $m);
         T::throws(LogicException::class, fn () => $db->table('t')->get('id, a"b'));
         T::throws(LogicException::class, fn () => $db->table('t')->orderBy('id; drop'));
+        $m = T::throws(LogicException::class, fn () => $db->table('t')->orderBy('id', 'sideways'))->getMessage();
+        T::same('t->orderBy(id): dirección «sideways», usa asc o desc', $m);
+        T::throws(LogicException::class, fn () => $db->table('t')->limit(-1));
+        T::throws(LogicException::class, fn () => $db->table('t')->offset(-1));
         foreach (['==', 'or 1=1 --', 'ilike'] as $op) {
             T::throws(LogicException::class, fn () => $db->table('t')->where('id', $op, 1));
         }
@@ -213,8 +222,8 @@ $tests = [
         $app->handle(Request::create('POST', '/users', ['email' => 'b@x.co']));
         $dup = $app->handle(Request::create('POST', '/users', ['email' => 'a@x.co']))->data();
         T::same(['email' => ['El campo email ya está en uso']], is_array($dup) && is_array($dup['error']) ? $dup['error']['details'] : null);
-        T::same(200, $app->handle(Request::create('PATCH', '/users', ['id' => 1, 'email' => 'a@x.co']))->status);
-        T::same(422, $app->handle(Request::create('PATCH', '/users', ['id' => 1, 'email' => 'b@x.co']))->status);
+        T::same(200, $app->handle(Request::create('PATCH', '/users/1', ['email' => 'a@x.co']))->status);
+        T::same(422, $app->handle(Request::create('PATCH', '/users/1', ['email' => 'b@x.co']))->status);
         T::same(200, $app->handle(Request::create('POST', '/posts/checked', ['user_id' => 2]))->status);
         $missing = $app->handle(Request::create('POST', '/posts/checked', ['user_id' => 9]));
         T::same([422, ['user_id' => ['El campo user_id no existe']]], [$missing->status, is_array($d = $missing->data()) && is_array($d['error']) ? $d['error']['details'] : null]);
@@ -242,6 +251,26 @@ $tests = [
     'argumentos de unique/exists comprobados al compilar' => function () use ($boot): void {
         $m = T::throws(LogicException::class, fn () => $boot('dbrules', Db::memory()))->getMessage();
         T::true(str_contains($m, 'unique'), $m);
+    },
+    'unique/exists: identificadores y except validados al cargar' => function (): void {
+        $rules = new DbRules(Db::memory());
+        $v = new Validator($rules->rules(), DbRules::ARITY, $rules->compile());
+        $m = T::throws(LogicException::class, fn () => $v->schema(['email' => 'unique:users;drop,email']))->getMessage();
+        T::true(str_contains($m, 'identificador inválido «users;drop»') && str_contains($m, '«email»'), $m);
+        T::throws(LogicException::class, fn () => $v->schema(['u' => 'exists:users,"id"']));
+        $m = T::throws(LogicException::class, fn () => $v->schema(['email' => 'unique:users,email,id']))->getMessage();
+        T::true(str_contains($m, '«id» debe ser un {param} de la ruta'), $m);
+        $body = Endpoint::patch('/users', fn () => null)->expects(['email' => 'unique:users,email,id']);
+        T::throws(LogicException::class, fn () => $body->compile($v));
+        $route = Endpoint::patch('/users/{id}', fn () => null)->expects(['email' => 'unique:users,email,id']);
+        T::same([['unique', ['users', 'email', 'id']]], $route->compile($v)->schema?->fields['email']->checks);
+    },
+    'unique con except: el id del cuerpo no salta la unicidad' => function () use ($boot, $migrated): void {
+        $app = $boot('db', $migrated());
+        $app->handle(Request::create('POST', '/users', ['email' => 'a@x.co']));
+        $app->handle(Request::create('POST', '/users', ['email' => 'b@x.co']));
+        $r = $app->handle(Request::create('PATCH', '/users/1', ['id' => 2, 'email' => 'b@x.co']));
+        T::same(422, $r->status, 'el {id} de la ruta gana al del cuerpo');
     },
     'una transacción abandonada no pasa a la siguiente petición' => function () use ($boot, $migrated, $prop): void {
         $db = $migrated();

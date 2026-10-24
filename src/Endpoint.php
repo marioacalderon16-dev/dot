@@ -120,7 +120,7 @@ final readonly class Endpoint
             is_string($class) && self::invocable($class, $i === 0 ? 'la acción' : 'el middleware', $services);
         }
         $rules = $this->rules();
-        return clone($this, ['schema' => $rules === [] ? null : $validator->schema($rules)]);
+        return clone($this, ['schema' => $rules === [] ? null : $validator->schema($rules, $this->params())]);
     }
 
     /** @return list<string> nombres de los {parámetros} del path */
