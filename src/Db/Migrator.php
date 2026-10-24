@@ -24,8 +24,24 @@ final readonly class Migrator
         return array_values(array_filter($files, fn (string $f) => !in_array($f, $done, true)));
     }
 
-    /** @return list<string> las aplicadas ahora; un archivo roto lanza y no queda registrado */
+    /**
+     * En pgsql, un advisory lock serializa despliegues concurrentes; pending() se recalcula ya con el lock.
+     *
+     * @return list<string> las aplicadas ahora; un archivo roto lanza y no queda registrado
+     */
     public function run(): array
+    {
+        $lock = $this->db->driver() === 'pgsql' ? "hashtext('dot:migrate')" : null;
+        $lock === null || $this->db->raw("SELECT pg_advisory_lock($lock)");
+        try {
+            return $this->apply();
+        } finally {
+            $lock === null || $this->db->raw("SELECT pg_advisory_unlock($lock)");
+        }
+    }
+
+    /** @return list<string> */
+    private function apply(): array
     {
         $ran = [];
         foreach ($this->pending() as $file) {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Dot\Fail;
 use Dot\Http\Request;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 $reason = fn (callable $fn) => ($e = T::throws(Fail::class, $fn)) instanceof Fail ? [$e->status, $e->details['reason'] ?? null] : [];
 

@@ -7,9 +7,9 @@ use Dot\Db\Migrator;
 use Dot\Fail;
 use Dot\Http\Request;
 use Dot\Kernel;
-use Dot\Tests\Failure;
+use Dot\Cli\Testing\Failure;
 use Dot\Tests\Fixture\FlakyPdo;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 ini_set('error_log', '/dev/null');
 $fixtures = __DIR__ . '/fixtures';

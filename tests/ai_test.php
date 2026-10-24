@@ -11,7 +11,7 @@ use Dot\Http\Request;
 use Dot\Http\Response;
 use Dot\Kernel;
 use Dot\Routing\Router;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 use Dot\Validation\JsonSchema;
 use Dot\Validation\Rules;
 use Dot\Validation\Validator;

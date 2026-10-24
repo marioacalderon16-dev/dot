@@ -12,7 +12,7 @@ use Dot\Fail;
  * exportable (sin closures) y los archivos se cargan perezosamente al casar.
  *
  * @phpstan-type Route array{file: string, method: string, path: string, params: list<string>,
- *     roles: list<string>|null, guard: bool, tool: Tool|null}
+ *     roles: list<string>|null, group: string|null, guard: bool, tool: Tool|null}
  * @phpstan-import-type Tool from Endpoint
  * @phpstan-type Table array{
  *     v: int, routes: list<Route>, static: array<string, array<string, int>>, dynamic: array<string, string>,
@@ -21,7 +21,7 @@ use Dot\Fail;
  */
 final class Router
 {
-    private const int VERSION = 4;
+    private const int VERSION = 5;
 
     /**
      * @param Table $table
@@ -190,8 +190,9 @@ final class Router
             $tool === null || $tools[$tool['name']] = $idx;
             $roles = $endpoint->meta['roles'] ?? null;
             $roles = is_array($roles) ? array_values(array_filter($roles, is_string(...))) : null;
+            $group = is_string($g = $endpoint->meta['group'] ?? null) ? $g : null;
             $routes[] = ['file' => $file, 'method' => $method, 'path' => $path, 'params' => $params,
-                'roles' => $roles, 'guard' => $endpoint->guard !== null, 'tool' => $tool];
+                'roles' => $roles, 'group' => $group, 'guard' => $endpoint->guard !== null, 'tool' => $tool];
             if ($params === []) {
                 $static[$method][$path] = $idx;
             } else {

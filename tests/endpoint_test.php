@@ -10,7 +10,7 @@ use Dot\Tests\Fixture\NeedsArgs;
 use Dot\Tests\Fixture\RulesNotArray;
 use Dot\Tests\Fixture\Stamp;
 use Dot\Tests\Loaded;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 use Dot\Validation\Validator;
 
 $v = new Validator();

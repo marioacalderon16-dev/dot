@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Dot\Auth\Jwt;
 use Dot\Auth\User;
 use Dot\Env;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 const SECRET = 'una-clave-de-pruebas-de-32-bytes!';
 $now = 1_000_000;

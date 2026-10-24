@@ -8,7 +8,7 @@ use Dot\Kernel;
 use Dot\Endpoint;
 use Dot\Routing\Router;
 use Dot\Tests\Fixture\Stamp;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 use Dot\Validation\Validator;
 
 ini_set('error_log', '/dev/null');

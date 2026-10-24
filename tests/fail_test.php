@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Dot\Fail;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 $shape = fn (Fail $f): array => [$f->status, $f->error, $f->getMessage(), $f->details];
 

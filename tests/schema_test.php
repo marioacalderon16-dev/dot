@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 use Dot\Validation\Validator;
 
 $v = new Validator();

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Dot\Tests;
+namespace Dot\Cli\Testing;
 
-/** Aserciones mínimas: cada fallo lanza Failure con un mensaje legible. */
+/** Aserciones mínimas para los tests del framework y de los proyectos: cada fallo lanza Failure. */
 final class T
 {
     public static function true(bool $condition, string $message = 'se esperaba verdadero'): void

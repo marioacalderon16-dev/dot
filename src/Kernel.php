@@ -41,9 +41,12 @@ final readonly class Kernel
      * (config/groups.php); los $services inyectados ganan. Con alguna ruta ->mcp(), sirve POST /mcp.
      *
      * @param array<string, object> $services
+     * @param bool|null $freshRoutes reconstruye la caché de rutas; por defecto, solo en debug
+     * @param bool $cache false compila en memoria sin leer ni escribir var/cache/routes.php
      */
-    public static function boot(string $root, bool $debug = false, array $services = []): self
-    {
+    public static function boot(
+        string $root, bool $debug = false, array $services = [], ?bool $freshRoutes = null, bool $cache = true,
+    ): self {
         $env = $services['env'] ?? null;
         $env = $env instanceof Env ? $env : new Env([...Env::read("$root/.env"), ...getenv()]);
         $db = $services['db'] ?? null;
@@ -56,7 +59,8 @@ final readonly class Kernel
         $services = ['env' => $env, 'db' => $db, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
         $validator = new Validator($db->rules(), Db::ARITY);
         $compile = fn (Endpoint $e): Endpoint => $groups->apply($e->compile($validator, array_keys($services)));
-        $router = Router::fromDirectory("$root/endpoints", "$root/var/cache/routes.php", $debug, $compile, $services);
+        $file = $cache ? "$root/var/cache/routes.php" : null;
+        $router = Router::fromDirectory("$root/endpoints", $file, $freshRoutes ?? $debug, $compile, $services);
         if ($jwt === null && ($route = $router->firstAuthenticated()) !== null) {
             throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
         }
@@ -69,6 +73,9 @@ final readonly class Kernel
         $mcp !== null && $key === '' && error_log($warn);
         return new self($router, $validator, $debug, [...array_filter([$auth]), new Idempotency($db)], $services, $mcp);
     }
+
+    /** el router compilado (comandos routes, tools, openapi) */
+    public function router(): Router { return $this->router; }
 
     public function handle(Request $request): Response
     {

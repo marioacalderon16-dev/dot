@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Dot\Env;
 use Dot\Http\Request;
 use Dot\Kernel;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 $tmp = function (string $env): string {
     $root = sys_get_temp_dir() . '/dot-env-' . bin2hex(random_bytes(4));

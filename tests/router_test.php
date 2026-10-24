@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Dot\Fail;
 use Dot\Routing\Router;
 use Dot\Endpoint;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 use Dot\Validation\Validator;
 
 $router = Router::fromDirectory(__DIR__ . '/fixtures/endpoints');

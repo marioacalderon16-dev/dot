@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Dot\Auth\Groups;
 use Dot\Endpoint;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 $message = fn (callable $fn): string => T::throws(LogicException::class, $fn)->getMessage();
 $config = function (string $php): string {

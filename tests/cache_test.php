@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Dot\Routing\Router;
 use Dot\Tests\Loaded;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 $dir = __DIR__ . '/fixtures/endpoints';
 $tmp = sys_get_temp_dir() . '/dot-cache-' . bin2hex(random_bytes(6));

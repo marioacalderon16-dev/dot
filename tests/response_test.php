@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Dot\Fail;
 use Dot\Http\Response;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 return [
     'json pone content-type' => function (): void {

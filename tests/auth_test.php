@@ -7,7 +7,7 @@ use Dot\Env;
 use Dot\Http\Request;
 use Dot\Http\Response;
 use Dot\Kernel;
-use Dot\Tests\T;
+use Dot\Cli\Testing\T;
 
 ini_set('error_log', '/dev/null');
 $fixtures = __DIR__ . '/fixtures';
