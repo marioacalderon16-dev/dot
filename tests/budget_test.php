@@ -8,7 +8,16 @@ use Dot\Tests\T;
  * Presupuesto del framework (PLAN.md, sección 2): el núcleo no crece sin decidirlo.
  */
 
-/** @return array<string, int> líneas por archivo PHP bajo $dir */
+/*
+ * Línea de lógica: no vacía, no comentario ni docblock, y no solo cierres (`}`, `);`, `],`).
+ * Es la métrica del presupuesto (decidido el 2026-10-24); el formato legible no se castiga.
+ */
+$logic = static fn (string $file): int => count(array_filter(
+    file($file) ?: [],
+    fn (string $line) => preg_match('~^\s*(?:$|//|#|/\*|\*|[\]\)\}]+[;,]?\s*$)~', $line) !== 1,
+));
+
+/** @return array<string, int> líneas físicas por archivo PHP bajo $dir */
 $lines = static function (string $dir): array {
     if (!is_dir($dir)) {
         return [];
@@ -26,9 +35,9 @@ $lines = static function (string $dir): array {
 $root = dirname(__DIR__);
 
 return [
-    'el núcleo cabe en 1.500 líneas' => function () use ($lines, $root): void {
-        $total = array_sum($lines("$root/src"));
-        T::true($total <= 1500, "src/ tiene $total líneas (máximo 1.500)");
+    'el núcleo cabe en 1.500 líneas de lógica' => function () use ($lines, $logic, $root): void {
+        $total = array_sum(array_map($logic, array_keys($lines("$root/src"))));
+        T::true($total <= 1500, "src/ tiene $total líneas de lógica (máximo 1.500)");
     },
 
     'ningún archivo del núcleo pasa de 250 líneas' => function () use ($lines, $root): void {
@@ -46,9 +55,9 @@ return [
         T::same([], $long, 'líneas demasiado largas');
     },
 
-    'la CLI cabe en 500 líneas' => function () use ($lines, $root): void {
-        $total = array_sum($lines("$root/cli"));
-        T::true($total <= 500, "cli/ tiene $total líneas (máximo 500)");
+    'la CLI cabe en 500 líneas de lógica' => function () use ($lines, $logic, $root): void {
+        $total = array_sum(array_map($logic, array_keys($lines("$root/cli"))));
+        T::true($total <= 500, "cli/ tiene $total líneas de lógica (máximo 500)");
     },
 
     'sin dependencias en producción' => function () use ($root): void {

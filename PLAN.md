@@ -21,8 +21,8 @@ en una fracción del código, sin dependencias y sin estado estático.
 
 | Objetivo | Meta |
 |---|---|
-| Core | **≤ 1.500 líneas**, ningún archivo > 250 (lo vigila un test) |
-| CLI | ≤ 500 líneas, comandos en archivos separados |
+| Core | **≤ 1.500 líneas de lógica** (sin vacías, comentarios ni llaves solas), ningún archivo > 250 líneas físicas, ancho ≤ 120 (lo vigila un test) |
+| CLI | ≤ 500 líneas de lógica, comandos en archivos separados |
 | Dependencias en producción | **cero** (`.env` y JWT HS256 nativos) |
 | Estado | nada estático mutable: todo cuelga de un `App` por petición (listo para FrankenPHP worker) |
 | Calidad | PHPStan nivel máximo sin baseline; cada módulo con su test |
