@@ -57,7 +57,8 @@ final readonly class Kernel
         $secret = ($env->get('JWT_SECRET') ?? '') !== '';
         $jwt = $jwt instanceof Jwt ? $jwt : ($secret ? Jwt::fromEnv($env, $debug) : null);
         $services = ['env' => $env, 'db' => $db, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
-        $validator = new Validator($db->rules(), Db::ARITY);
+        $rules = [...$db->rules(), ...self::rules("$root/config/rules.php", $db->rules())];
+        $validator = new Validator($rules, Db::ARITY);
         $compile = fn (Endpoint $e): Endpoint => $groups->apply($e->compile($validator, array_keys($services)));
         $file = $cache ? "$root/var/cache/routes.php" : null;
         $router = Router::fromDirectory("$root/endpoints", $file, $freshRoutes ?? $debug, $compile, $services);
@@ -130,6 +131,27 @@ final readonly class Kernel
             throw new \LogicException("$class no es invocable");
         }
         return $object;
+    }
+
+    /**
+     * Reglas propias de la app: config/rules.php devuelve ['slug' => fn ($valor, $args, $campo, $datos): ?string].
+     *
+     * @param array<string, mixed> $builtin reglas de la DB, que no se pueden redefinir
+     * @return array<string, \Closure>
+     */
+    private static function rules(string $file, array $builtin): array
+    {
+        $rules = is_file($file) ? require $file : [];
+        $bad = new \LogicException("$file debe devolver ['nombre' => fn (\$valor, \$args, \$campo, \$datos): ?string]"
+            . ' sin redefinir ' . implode(', ', array_keys($builtin)));
+        $out = [];
+        foreach (is_array($rules) ? $rules : throw $bad as $name => $rule) {
+            if (!is_string($name) || !$rule instanceof \Closure || isset($builtin[$name])) {
+                throw $bad;
+            }
+            $out[$name] = $rule;
+        }
+        return $out;
     }
 
     private static function response(mixed $result): Response
