@@ -79,15 +79,19 @@ final readonly class Endpoint
         return clone($this, ['middleware' => [...$this->middleware, ...array_values($middleware)]]);
     }
 
-    /** Comprueba acción y middleware y analiza las reglas; lo hace el Router al cargar el archivo. */
-    #[\NoDiscard] public function compile(Validator $validator): self
+    /**
+     * Comprueba acción y middleware y analiza las reglas; lo hace el Router al cargar el archivo.
+     *
+     * @param list<string> $services nombres que pueden pedir los constructores de acciones y middleware
+     */
+    #[\NoDiscard] public function compile(Validator $validator, array $services = []): self
     {
         if (is_string($this->handler)) {
-            self::invocable($this->handler, 'la acción');
+            self::invocable($this->handler, 'la acción', $services);
         }
         foreach ($this->middleware as $middleware) {
             if (is_string($middleware)) {
-                self::invocable($middleware, 'el middleware');
+                self::invocable($middleware, 'el middleware', $services);
             }
         }
         $rules = $this->rules();
@@ -120,8 +124,11 @@ final readonly class Endpoint
         return $rules;
     }
 
-    /** @param class-string $class */
-    private static function invocable(string $class, string $role): void
+    /**
+     * @param class-string $class
+     * @param list<string> $services
+     */
+    private static function invocable(string $class, string $role, array $services): void
     {
         if (!class_exists($class)) {
             throw new \LogicException("$role $class no existe: revisa el namespace y el autoload");
@@ -129,9 +136,12 @@ final readonly class Endpoint
         if (!method_exists($class, '__invoke')) {
             throw new \LogicException("$role $class no tiene __invoke()");
         }
-        if ((new \ReflectionClass($class)->getConstructor()?->getNumberOfRequiredParameters() ?? 0) > 0) {
-            $reason = "$role se crea con new $class()";
-            throw new \LogicException("el constructor de $class no puede exigir argumentos: $reason");
+        foreach (new \ReflectionClass($class)->getConstructor()?->getParameters() ?? [] as $p) {
+            if (!$p->isOptional() && !in_array($p->name, $services, true)) {
+                $known = $services === [] ? 'ninguno' : implode(', ', $services);
+                $reason = "pide \${$p->name}, que no es un servicio (disponibles: $known)";
+                throw new \LogicException("el constructor de $class $reason");
+            }
         }
     }
 }

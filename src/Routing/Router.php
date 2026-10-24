@@ -24,6 +24,7 @@ final class Router
      * @param Table $table
      * @param array<int, Endpoint> $loaded
      * @param (\Closure(Endpoint): Endpoint)|null $prepare se aplica a cada endpoint cargado (el Kernel lo compila)
+     * @param array<string, object> $scope variables visibles en cada archivo de endpoint (p. ej. $db)
      */
     public function __construct(
         private readonly string $dir,
@@ -31,23 +32,27 @@ final class Router
         private readonly ?string $cacheFile = null,
         private array $loaded = [],
         private readonly ?\Closure $prepare = null,
+        private readonly array $scope = [],
     ) {}
 
-    /** @param (\Closure(Endpoint): Endpoint)|null $prepare */
+    /**
+     * @param (\Closure(Endpoint): Endpoint)|null $prepare
+     * @param array<string, object> $scope
+     */
     public static function fromDirectory(
-        string $dir, ?string $cacheFile = null, bool $fresh = false, ?\Closure $prepare = null,
+        string $dir, ?string $cacheFile = null, bool $fresh = false, ?\Closure $prepare = null, array $scope = [],
     ): self {
         $dir = rtrim($dir, '/');
         /** @var Table|null $table */
         $table = $cacheFile !== null && !$fresh && is_file($cacheFile) ? require $cacheFile : null;
         if ($table !== null && $table['v'] === self::VERSION) {
-            return new self($dir, $table, $cacheFile, prepare: $prepare);
+            return new self($dir, $table, $cacheFile, prepare: $prepare, scope: $scope);
         }
-        [$table, $loaded] = self::build($dir, $prepare);
+        [$table, $loaded] = self::build($dir, $prepare, $scope);
         if ($cacheFile !== null) {
             self::writeCache($table, $cacheFile);
         }
-        return new self($dir, $table, $cacheFile, $loaded, $prepare);
+        return new self($dir, $table, $cacheFile, $loaded, $prepare, $scope);
     }
 
     /** @param Table $table */
@@ -113,13 +118,19 @@ final class Router
             $missing = basename($this->dir) . "/$file";
             throw new \LogicException("caché de rutas obsoleta (falta $missing): borra $cache");
         }
-        return $this->loaded[$idx] ??= self::load($this->dir, $file, $this->prepare);
+        return $this->loaded[$idx] ??= self::load($this->dir, $file, $this->prepare, $this->scope);
     }
 
-    /** @param (\Closure(Endpoint): Endpoint)|null $prepare */
-    private static function load(string $dir, string $file, ?\Closure $prepare): Endpoint
+    /**
+     * @param (\Closure(Endpoint): Endpoint)|null $prepare
+     * @param array<string, object> $scope
+     */
+    private static function load(string $dir, string $file, ?\Closure $prepare, array $scope): Endpoint
     {
-        $endpoint = require "$dir/$file";
+        $endpoint = (static function (string $__f, array $__s): mixed {
+            extract($__s, EXTR_SKIP);
+            return require $__f;
+        })("$dir/$file", $scope);
         if (!$endpoint instanceof Endpoint) {
             throw new \LogicException(sprintf(
                 "%s/%s devolvió %s: ¿falta return? debe ser `return Endpoint::get('/ruta', fn (\$input) => …);`",
@@ -136,13 +147,14 @@ final class Router
 
     /**
      * @param (\Closure(Endpoint): Endpoint)|null $prepare
+     * @param array<string, object> $scope
      * @return array{Table, array<int, Endpoint>}
      */
-    private static function build(string $dir, ?\Closure $prepare): array
+    private static function build(string $dir, ?\Closure $prepare, array $scope): array
     {
         $routes = $static = $dynamic = $seen = $loaded = [];
         foreach (self::scan($dir) as $file) {
-            $endpoint = self::load($dir, $file, $prepare);
+            $endpoint = self::load($dir, $file, $prepare, $scope);
             [$method, $path] = [strtoupper($endpoint->method), self::normalize($endpoint->path)];
             $params = $endpoint->params();
             $where = basename($dir) . "/$file: $method $path";

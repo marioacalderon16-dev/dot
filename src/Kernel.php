@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dot;
 
+use Dot\Db\Db;
 use Dot\Http\Request;
 use Dot\Http\Response;
 use Dot\Routing\Router;
@@ -17,20 +18,34 @@ use Dot\Validation\Validator;
  */
 final readonly class Kernel
 {
-    /** @param list<Stage> $stages comunes a todas las rutas, antes del through() de cada una (auth en la fase 4) */
+    /**
+     * @param list<Stage> $stages comunes a todas las rutas, antes del through() de cada una (auth en la fase 4)
+     * @param array<string, object> $services se inyectan por nombre de parámetro en los constructores
+     */
     public function __construct(
         private Router $router,
         private Validator $validator,
         private bool $debug = false,
         private array $stages = [],
+        private array $services = [],
     ) {}
 
-    public static function boot(string $root, bool $debug = false): self
+    /**
+     * Crea `env` ("$root/.env" + entorno real, que gana) y `db` (DATABASE_URL); los $services inyectados ganan.
+     *
+     * @param array<string, object> $services
+     */
+    public static function boot(string $root, bool $debug = false, array $services = []): self
     {
-        $validator = new Validator();
-        $compile = fn (Endpoint $e): Endpoint => $e->compile($validator);
-        $router = Router::fromDirectory("$root/endpoints", "$root/var/cache/routes.php", $debug, $compile);
-        return new self($router, $validator, $debug);
+        $env = $services['env'] ?? null;
+        $env = $env instanceof Env ? $env : new Env([...Env::read("$root/.env"), ...getenv()]);
+        $db = $services['db'] ?? null;
+        $db = $db instanceof Db ? $db : Db::fromUrl($env->get('DATABASE_URL'), $root);
+        $services = ['env' => $env, 'db' => $db, ...$services];
+        $validator = new Validator($db->rules(), Db::ARITY);
+        $compile = fn (Endpoint $e): Endpoint => $e->compile($validator, array_keys($services));
+        $router = Router::fromDirectory("$root/endpoints", "$root/var/cache/routes.php", $debug, $compile, $services);
+        return new self($router, $validator, $debug, services: $services);
     }
 
     public function handle(Request $request): Response
@@ -40,11 +55,16 @@ final readonly class Kernel
             $request = $request->withParams($params);
             $response = $this->pipeline($endpoint)($request);
         } catch (Fail $e) {
-            $response = $e->toResponse();
+            $cause = $this->debug ? $e->getPrevious()?->getMessage() : null;
+            $details = $cause === null ? $e->details : [...$e->details, 'cause' => $cause];
+            $response = Response::error($e->status, $e->error, $e->getMessage(), $details, $e->headers);
         } catch (\Throwable $e) {
             error_log((string) $e);
             $details = $this->debug ? self::debug($e) : [];
             $response = Response::error(500, 'internal_error', 'Internal Server Error', $details);
+        } finally {
+            $db = $this->services['db'] ?? null;
+            $db instanceof Db && $db->reset();
         }
         return $request->method === 'HEAD' ? new Response($response->status, $response->headers) : $response;
     }
@@ -54,10 +74,10 @@ final readonly class Kernel
     {
         $layers = $this->stages;
         foreach ($endpoint->middleware as $middleware) {
-            $layers[] = is_string($middleware) ? self::instance($middleware) : $middleware;
+            $layers[] = is_string($middleware) ? $this->instance($middleware) : $middleware;
         }
         $layers[] = $this->validator;
-        $next = self::terminal($endpoint);
+        $next = $this->terminal($endpoint);
         foreach (array_reverse($layers) as $layer) {
             $next = fn (Request $r): Response => self::response($layer($r, $endpoint, $next));
         }
@@ -65,22 +85,24 @@ final readonly class Kernel
     }
 
     /** @return \Closure(Request): Response */
-    private static function terminal(Endpoint $endpoint): \Closure
+    private function terminal(Endpoint $endpoint): \Closure
     {
         $handler = $endpoint->handler;
         return function (Request $r) use ($handler): Response {
             $input = $r->attribute('dot.input');
             if (is_string($handler)) {
-                return self::response(self::instance($handler)($input, $r->attribute('user')));
+                return self::response($this->instance($handler)($input, $r->attribute('user')));
             }
             return self::response($handler($input, $r));
         };
     }
 
-    /** @param class-string $class */
-    private static function instance(string $class): callable
+    /** @param class-string $class el constructor recibe los servicios por nombre de parámetro */
+    private function instance(string $class): callable
     {
-        $object = new $class();
+        $params = new \ReflectionClass($class)->getConstructor()?->getParameters() ?? [];
+        $args = array_intersect_key($this->services, array_flip(array_map(fn ($p) => $p->name, $params)));
+        $object = new $class(...$args);
         if (!is_callable($object)) {
             throw new \LogicException("$class no es invocable");
         }

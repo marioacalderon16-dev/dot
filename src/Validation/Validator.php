@@ -71,8 +71,11 @@ final readonly class Validator
         'confirmed' => 'La confirmación del campo :field no coincide',
     ];
 
-    /** @param array<string, Rule> $custom reglas extra: devuelven el mensaje de error o null */
-    public function __construct(private array $custom = [])
+    /**
+     * @param array<string, Rule> $custom reglas extra: devuelven el mensaje de error o null
+     * @param array<string, array{int, int}> $arity aridad [mín, máx] de las custom; sin entrada no hay límite
+     */
+    public function __construct(private array $custom = [], private array $arity = [])
     {
         foreach (array_keys($custom) as $name) {
             if (isset(self::RULES[$name])) {
@@ -85,7 +88,7 @@ final readonly class Validator
     public function schema(array $rules): Schema
     {
         $custom = array_map(fn () => [0, PHP_INT_MAX], $this->custom);
-        return Schema::parse($rules, [...self::RULES, ...$custom]);
+        return Schema::parse($rules, [...self::RULES, ...$custom, ...array_intersect_key($this->arity, $custom)]);
     }
 
     /**
