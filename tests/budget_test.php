@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+use Dot\Tests\T;
+
+/*
+ * Presupuesto del framework (PLAN.md, sección 2): el núcleo no crece sin decidirlo.
+ */
+
+/** @return array<string, int> líneas por archivo PHP bajo $dir */
+$lines = static function (string $dir): array {
+    if (!is_dir($dir)) {
+        return [];
+    }
+    $out = [];
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $file) {
+        if ($file instanceof SplFileInfo && $file->getExtension() === 'php') {
+            $out[$file->getPathname()] = count(file($file->getPathname()) ?: []);
+        }
+    }
+    return $out;
+};
+
+$root = dirname(__DIR__);
+
+return [
+    'el núcleo cabe en 1.500 líneas' => function () use ($lines, $root): void {
+        $total = array_sum($lines("$root/src"));
+        T::true($total <= 1500, "src/ tiene $total líneas (máximo 1.500)");
+    },
+
+    'ningún archivo del núcleo pasa de 250 líneas' => function () use ($lines, $root): void {
+        $big = array_filter($lines("$root/src"), fn (int $n) => $n > 250);
+        T::same([], $big, 'archivos demasiado largos');
+    },
+
+    'la CLI cabe en 500 líneas' => function () use ($lines, $root): void {
+        $total = array_sum($lines("$root/cli"));
+        T::true($total <= 500, "cli/ tiene $total líneas (máximo 500)");
+    },
+
+    'sin dependencias en producción' => function () use ($root): void {
+        $composer = json_decode((string) file_get_contents("$root/composer.json"), true, flags: JSON_THROW_ON_ERROR);
+        $require = is_array($composer) ? ($composer['require'] ?? null) : null;
+        if (!is_array($require)) {
+            throw new Dot\Tests\Failure('composer.json sin "require"');
+        }
+        $extra = array_filter(
+            array_keys($require),
+            fn (int|string $pkg) => $pkg !== 'php' && !str_starts_with((string) $pkg, 'ext-'),
+        );
+        T::same([], array_values($extra), 'dependencias no permitidas');
+    },
+
+    'sin estado estático mutable en el núcleo' => function () use ($lines, $root): void {
+        $found = [];
+        foreach (array_keys($lines("$root/src")) as $file) {
+            $code = (string) file_get_contents($file);
+            // Propiedades static (con o sin tipo) y variables static en funciones; constantes y métodos no cuentan.
+            if (preg_match('/\bstatic\s+(?:[?\w\\\\|]+\s+)?\$\w+/', $code) === 1) {
+                $found[] = substr($file, strlen($root) + 1);
+            }
+        }
+        T::same([], $found, 'archivos con estado estático');
+    },
+];
