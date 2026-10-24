@@ -8,4 +8,5 @@ use Dot\Endpoint;
 return Endpoint::post('/tx', function () use ($db): array {
     $db->raw('BEGIN');
     return ['inserted' => $db->table('users')->insert(['email' => 'tx@x.co'])];
-});
+})
+    ->group('public');

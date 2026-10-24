@@ -7,4 +7,5 @@ use Dot\Http\Response;
 
 /** @var \Dot\Db\Db $db */
 return Endpoint::post('/users', fn (array $input) => Response::created($db->table('users')->insertReturning($input, 'id, name')))
-    ->expects(['email' => 'required|email|unique:users,email', 'name' => 'string']);
+    ->expects(['email' => 'required|email|unique:users,email', 'name' => 'string'])
+    ->group('public');

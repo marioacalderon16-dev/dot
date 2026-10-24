@@ -50,9 +50,14 @@ class Fail extends \RuntimeException
         return new self(400, 'bad_request', 'Bad Request', ['reason' => $reason]);
     }
 
-    public static function forbidden(string $message = 'Forbidden'): self
+    public static function unauthorized(?\Throwable $cause = null): self
     {
-        return new self(403, 'forbidden', $message);
+        return new self(401, 'unauthorized', 'Unauthorized', [], ['www-authenticate' => 'Bearer'], $cause);
+    }
+
+    public static function forbidden(string $message = 'Forbidden', ?\Throwable $cause = null): self
+    {
+        return new self(403, 'forbidden', $message, previous: $cause);
     }
 
     /** @param array<string, mixed> $details */

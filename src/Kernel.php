@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Dot;
 
+use Dot\Auth\Authenticate;
+use Dot\Auth\Groups;
+use Dot\Auth\Jwt;
 use Dot\Db\Db;
 use Dot\Http\Request;
 use Dot\Http\Response;
@@ -12,7 +15,7 @@ use Dot\Validation\Validator;
 
 /**
  * Convierte una Request en una Response sin lanzar nunca; sin estado por petición.
- * Orden de cada petición: stages → through() del endpoint → Validator → handler.
+ * Orden de cada petición: stages (auth 401, roles y guard 403) → through() del endpoint → Validator → handler.
  *
  * @phpstan-type Stage callable(Request, Endpoint, \Closure(Request): Response): Response
  */
@@ -31,7 +34,8 @@ final readonly class Kernel
     ) {}
 
     /**
-     * Crea `env` ("$root/.env" + entorno real, que gana) y `db` (DATABASE_URL); los $services inyectados ganan.
+     * Crea `env` ("$root/.env" + entorno real, que gana), `db` (DATABASE_URL), `jwt` (JWT_SECRET) y los grupos
+     * (config/groups.php); los $services inyectados ganan.
      *
      * @param array<string, object> $services
      */
@@ -41,11 +45,19 @@ final readonly class Kernel
         $env = $env instanceof Env ? $env : new Env([...Env::read("$root/.env"), ...getenv()]);
         $db = $services['db'] ?? null;
         $db = $db instanceof Db ? $db : Db::fromUrl($env->get('DATABASE_URL'), $root);
-        $services = ['env' => $env, 'db' => $db, ...$services];
+        $groups = $services['groups'] ?? null;
+        $groups = $groups instanceof Groups ? $groups : Groups::fromFile("$root/config/groups.php");
+        $jwt = $services['jwt'] ?? null;
+        $secret = ($env->get('JWT_SECRET') ?? '') !== '';
+        $jwt = $jwt instanceof Jwt ? $jwt : ($secret ? Jwt::fromEnv($env, $debug) : null);
+        $services = ['env' => $env, 'db' => $db, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
         $validator = new Validator($db->rules(), Db::ARITY);
-        $compile = fn (Endpoint $e): Endpoint => $e->compile($validator, array_keys($services));
+        $compile = fn (Endpoint $e): Endpoint => $groups->apply($e->compile($validator, array_keys($services)));
         $router = Router::fromDirectory("$root/endpoints", "$root/var/cache/routes.php", $debug, $compile, $services);
-        return new self($router, $validator, $debug, services: $services);
+        if ($jwt === null && ($route = $router->firstAuthenticated()) !== null) {
+            throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
+        }
+        return new self($router, $validator, $debug, $jwt === null ? [] : [new Authenticate($jwt)], $services);
     }
 
     public function handle(Request $request): Response

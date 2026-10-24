@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Dot;
 
+use Dot\Auth\User;
+use Dot\Http\Request;
 use Dot\Validation\Schema;
 use Dot\Validation\Validator;
 
@@ -22,6 +24,7 @@ final readonly class Endpoint
      * @param array<string, mixed> $meta
      * @param Rules $rules
      * @param list<Handler> $middleware
+     * @param (\Closure(User, Request): bool)|null $guard tras la auth y antes de through() y del Validator
      */
     public function __construct(
         public string $method,
@@ -31,6 +34,7 @@ final readonly class Endpoint
         public array $rules = [],
         public array $middleware = [],
         public ?Schema $schema = null,
+        public ?\Closure $guard = null,
     ) {}
 
     /** @param Handler $handler */
@@ -69,6 +73,9 @@ final readonly class Endpoint
     }
 
     #[\NoDiscard] public function group(string $name): self { return $this->with('group', $name); }
+
+    /** @param \Closure(User, Request): bool $check 403 si no devuelve true */
+    #[\NoDiscard] public function guard(\Closure $check): self { return clone($this, ['guard' => $check]); }
 
     /** @param Rules $rules mandan sobre Accion::rules() */
     #[\NoDiscard] public function expects(array $rules): self { return clone($this, ['rules' => $rules]); }

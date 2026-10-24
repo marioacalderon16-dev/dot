@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dot\Http;
 
+use Dot\Auth\User;
 use Dot\Fail;
 
 /**
@@ -79,6 +80,8 @@ final readonly class Request
     }
 
     public function attribute(string $name): mixed { return $this->attributes[$name] ?? null; }
+
+    public function user(): ?User { return ($u = $this->attribute('user')) instanceof User ? $u : null; }
 
     /** @return array<mixed>|Fail */
     private static function decode(string $body, string $type): array|Fail

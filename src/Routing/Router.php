@@ -11,14 +11,15 @@ use Dot\Fail;
  * Router de archivos: cada endpoints/*.php devuelve un Endpoint. La tabla compilada es
  * exportable (sin closures) y los archivos se cargan perezosamente al casar.
  *
- * @phpstan-type Route array{file: string, method: string, path: string, params: list<string>}
+ * @phpstan-type Route array{file: string, method: string, path: string, params: list<string>,
+ *     roles: list<string>|null, guard: bool}
  * @phpstan-type Table array{
  *     v: int, routes: list<Route>, static: array<string, array<string, int>>, dynamic: array<string, string>,
  * }
  */
 final class Router
 {
-    private const int VERSION = 1;
+    private const int VERSION = 3;
 
     /**
      * @param Table $table
@@ -53,6 +54,13 @@ final class Router
             self::writeCache($table, $cacheFile);
         }
         return new self($dir, $table, $cacheFile, $loaded, $prepare, $scope);
+    }
+
+    /** @return string|null la primera ruta con roles (no pública) (p. ej. "POST /x"), según la tabla compilada */
+    public function firstAuthenticated(): ?string
+    {
+        $route = array_find($this->table['routes'], fn (array $r) => $r['roles'] !== null);
+        return $route === null ? null : "{$route['method']} {$route['path']}";
     }
 
     /** @param Table $table */
@@ -168,7 +176,10 @@ final class Router
             }
             $seen[$key] = $where;
             $loaded[$idx = count($routes)] = $endpoint;
-            $routes[] = ['file' => $file, 'method' => $method, 'path' => $path, 'params' => $params];
+            $roles = $endpoint->meta['roles'] ?? null;
+            $roles = is_array($roles) ? array_values(array_filter($roles, is_string(...))) : null;
+            $routes[] = ['file' => $file, 'method' => $method, 'path' => $path, 'params' => $params,
+                'roles' => $roles, 'guard' => $endpoint->guard !== null];
             if ($params === []) {
                 $static[$method][$path] = $idx;
             } else {
