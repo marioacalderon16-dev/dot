@@ -115,8 +115,8 @@ van en `config/rules.php`, que devuelve `['slug' => fn ($value, $args, $field, $
 devuelve el mensaje de error o `null`. Un nombre que choque con una regla predefinida lanza `LogicException`
 al arrancar.
 
-`Rules::transition($tabla, $pasos)` (columna `status` por defecto, como en Point) funciona igual dentro de `expects`; en el handler,
-`$flow->apply($db, $id, $to)` hace el cambio atómico (409 si el estado cambió). `->idempotent()` también, pero
+`Rules::transition($tabla, $pasos)` (columna `status` por defecto, como en Point) funciona igual dentro de
+`expects`; en el handler, `$flow->apply($db, $id, $to)` hace el cambio atómico (409 si el estado cambió). `->idempotent()` también, pero
 solo se acepta en POST y PATCH y en rutas con auth.
 
 ### MCP

@@ -54,7 +54,8 @@ funciona: el paquete no está publicado.
 - **Idempotencia**: `->idempotent()` en POST y PATCH repite la respuesta guardada para la misma
   `Idempotency-Key`.
 - **Máquina de estados**: `$flow = Rules::transition('orders', $steps)` (columna `status` por defecto),
-  `$flow` en `expects` y `$flow->apply($db, $id, $to)` en el handler: UPDATE atómico, 409 si otra petición cambió el estado.
+  `$flow` en `expects` y
+  `$flow->apply($db, $id, $to)` en el handler: UPDATE atómico, 409 si otra petición cambió el estado.
 - **OpenAPI 3.1** generado desde las rutas y sus reglas (`dot openapi`).
 - **Modo worker de FrankenPHP**: `public/index.php` lo detecta y mantiene kernel y rutas entre peticiones.
 - **Dockerfile** en el esqueleto.
