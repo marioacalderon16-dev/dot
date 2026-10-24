@@ -5,17 +5,18 @@ declare(strict_types=1);
 namespace Dot\Db;
 
 use Dot\Fail;
+use Dot\Validation\Transition;
 
 /**
  * PDO perezoso (pgsql o sqlite). Conexión → 503 (causa en previous, visible en debug), UNIQUE/FK → 409,
  * NOT NULL/CHECK → 422; si se pierde la conexión fuera de una transacción, reintenta una vez.
  *
  * @phpstan-type Row array<string, mixed>
- * @phpstan-type Rule \Closure(mixed, list<string>, string, array<mixed>): ?string
+ * @phpstan-type Rule \Closure(mixed, list<mixed>, string, array<mixed>): ?string
  */
 final class Db
 {
-    public const array ARITY = ['unique' => [2, 3], 'exists' => [2, 2]]; // [mín, máx] de las reglas de rules()
+    public const array ARITY = ['unique' => [2, 3], 'exists' => [2, 2], 'transition' => [1, 1]]; // [mín, máx]
     private const string NOT_SCALAR = 'binding %d no escalar (%s): usa json_encode() para guardarlo como texto';
 
     private ?\PDO $pdo = null;
@@ -75,13 +76,10 @@ final class Db
     }
 
     /**
-     * @param list<mixed> $bindings
+     * @param list<mixed> $b
      * @return Row|null
      */
-    public function rawFirst(string $sql, array $bindings = []): ?array
-    {
-        return $this->raw($sql, $bindings)[0] ?? null;
-    }
+    public function rawFirst(string $sql, array $b = []): ?array { return $this->raw($sql, $b)[0] ?? null; }
 
     /** Varias sentencias sin bindings (migraciones). */
     public function exec(string $sql): int { return $this->guard(fn (\PDO $pdo): int => $pdo->exec($sql) ?: 0); }
@@ -144,7 +142,7 @@ final class Db
         });
     }
 
-    /** @return array<string, Rule> unique:tabla,columna[,colExcept] y exists:tabla,columna (aridad en ARITY) */
+    /** @return array<string, Rule> unique:tabla,columna[,colExcept], exists:tabla,columna y transition (Rules) */
     public function rules(): array
     {
         return [
@@ -152,6 +150,8 @@ final class Db
                 => $this->found($a, $f, $v, $d) ? 'El campo :field ya está en uso' : null,
             'exists' => fn (mixed $v, array $a, string $f): ?string
                 => $this->found($a, $f, $v) ? null : 'El campo :field no existe',
+            'transition' => fn (mixed $v, array $a, string $f, array $d): ?string
+                => ($t = $a[0] ?? null) instanceof Transition ? $t->check($this, $v, $f, $d) : null,
         ];
     }
 

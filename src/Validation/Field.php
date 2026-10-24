@@ -9,7 +9,7 @@ final readonly class Field
 {
     /**
      * @param 'string'|'integer'|'numeric'|'boolean'|'array'|null $type
-     * @param list<array{string, list<string>}> $checks reglas restantes con sus argumentos, en orden
+     * @param list<array{string, list<mixed>}> $checks reglas restantes con sus argumentos (string o Transition)
      */
     public function __construct(
         public string $name,

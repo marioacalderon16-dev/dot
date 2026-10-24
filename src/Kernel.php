@@ -8,8 +8,10 @@ use Dot\Auth\Authenticate;
 use Dot\Auth\Groups;
 use Dot\Auth\Jwt;
 use Dot\Db\Db;
+use Dot\Http\Idempotency;
 use Dot\Http\Request;
 use Dot\Http\Response;
+use Dot\Mcp\Server;
 use Dot\Routing\Router;
 use Dot\Validation\Validator;
 
@@ -31,11 +33,12 @@ final readonly class Kernel
         private bool $debug = false,
         private array $stages = [],
         private array $services = [],
+        private ?Server $mcp = null,
     ) {}
 
     /**
      * Crea `env` ("$root/.env" + entorno real, que gana), `db` (DATABASE_URL), `jwt` (JWT_SECRET) y los grupos
-     * (config/groups.php); los $services inyectados ganan.
+     * (config/groups.php); los $services inyectados ganan. Con alguna ruta ->mcp(), sirve POST /mcp.
      *
      * @param array<string, object> $services
      */
@@ -57,19 +60,27 @@ final readonly class Kernel
         if ($jwt === null && ($route = $router->firstAuthenticated()) !== null) {
             throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
         }
-        return new self($router, $validator, $debug, $jwt === null ? [] : [new Authenticate($jwt)], $services);
+        $auth = $jwt === null ? null : new Authenticate($jwt);
+        $key = $env->get('JWT_SECRET') ?: $env->get('APP_KEY') ?: '';
+        $origins = array_values(array_filter(array_map(trim(...), explode(',', $env->get('MCP_ORIGINS') ?? ''))));
+        $name = $env->get('APP_NAME') ?: 'dot';
+        $mcp = $router->tools() === [] ? null : new Server($router, $auth, $key, $origins, $name);
+        $warn = 'Dot\\Mcp: define APP_KEY para que la auditoría lleve el HMAC de los argumentos (ahora args=-)';
+        $mcp !== null && $key === '' && error_log($warn);
+        return new self($router, $validator, $debug, [...array_filter([$auth]), new Idempotency($db)], $services, $mcp);
     }
 
     public function handle(Request $request): Response
     {
         try {
+            if ($this->mcp !== null && $request->path === '/mcp') {
+                return $this->mcp->handle($request, $this);
+            }
             [$endpoint, $params] = $this->router->match($request->method, $request->path);
             $request = $request->withParams($params);
             $response = $this->pipeline($endpoint)($request);
         } catch (Fail $e) {
-            $cause = $this->debug ? $e->getPrevious()?->getMessage() : null;
-            $details = $cause === null ? $e->details : [...$e->details, 'cause' => $cause];
-            $response = Response::error($e->status, $e->error, $e->getMessage(), $details, $e->headers);
+            $response = $e->toResponse($this->debug);
         } catch (\Throwable $e) {
             error_log((string) $e);
             $details = $this->debug ? self::debug($e) : [];
@@ -84,11 +95,8 @@ final readonly class Kernel
     /** @return \Closure(Request): Response las capas alrededor del handler, nuevas en cada petición */
     private function pipeline(Endpoint $endpoint): \Closure
     {
-        $layers = $this->stages;
-        foreach ($endpoint->middleware as $middleware) {
-            $layers[] = is_string($middleware) ? $this->instance($middleware) : $middleware;
-        }
-        $layers[] = $this->validator;
+        $middleware = array_map(fn ($m) => is_string($m) ? $this->instance($m) : $m, $endpoint->middleware);
+        $layers = [...$this->stages, ...$middleware, $this->validator];
         $next = $this->terminal($endpoint);
         foreach (array_reverse($layers) as $layer) {
             $next = fn (Request $r): Response => self::response($layer($r, $endpoint, $next));
@@ -100,13 +108,9 @@ final readonly class Kernel
     private function terminal(Endpoint $endpoint): \Closure
     {
         $handler = $endpoint->handler;
-        return function (Request $r) use ($handler): Response {
-            $input = $r->attribute('dot.input');
-            if (is_string($handler)) {
-                return self::response($this->instance($handler)($input, $r->attribute('user')));
-            }
-            return self::response($handler($input, $r));
-        };
+        return fn (Request $r): Response => self::response(is_string($handler)
+            ? $this->instance($handler)($r->attribute('dot.input'), $r->attribute('user'))
+            : $handler($r->attribute('dot.input'), $r));
     }
 
     /** @param class-string $class el constructor recibe los servicios por nombre de parámetro */
@@ -123,10 +127,11 @@ final readonly class Kernel
 
     private static function response(mixed $result): Response
     {
-        if ($result instanceof Response) {
-            return $result;
-        }
-        return $result === null ? Response::noContent() : Response::json($result);
+        return match (true) {
+            $result instanceof Response => $result,
+            $result === null => Response::noContent(),
+            default => Response::json($result),
+        };
     }
 
     /** @return array<string, mixed> */

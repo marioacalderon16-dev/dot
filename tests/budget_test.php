@@ -35,9 +35,9 @@ $lines = static function (string $dir): array {
 $root = dirname(__DIR__);
 
 return [
-    'el núcleo cabe en 1.500 líneas de lógica' => function () use ($lines, $logic, $root): void {
+    'el núcleo cabe en 2.000 líneas de lógica' => function () use ($lines, $logic, $root): void {
         $total = array_sum(array_map($logic, array_keys($lines("$root/src"))));
-        T::true($total <= 1500, "src/ tiene $total líneas de lógica (máximo 1.500)");
+        T::true($total <= 2000, "src/ tiene $total líneas de lógica (máximo 2.000)");
     },
 
     'ningún archivo del núcleo pasa de 250 líneas' => function () use ($lines, $root): void {

@@ -21,7 +21,7 @@ en una fracción del código, sin dependencias y sin estado estático.
 
 | Objetivo | Meta |
 |---|---|
-| Core | **≤ 1.500 líneas de lógica** (sin vacías, comentarios ni llaves solas), ningún archivo > 250 líneas físicas, ancho ≤ 120 (lo vigila un test) |
+| Core | **≤ 2.000 líneas de lógica** (subido desde 1.500 el 2026-10-24) (sin vacías, comentarios ni llaves solas), ningún archivo > 250 líneas físicas, ancho ≤ 120 (lo vigila un test) |
 | CLI | ≤ 500 líneas de lógica, comandos en archivos separados |
 | Dependencias en producción | **cero** (`.env` y JWT HS256 nativos) |
 | Estado | nada estático mutable: todo cuelga de un `App` por petición (listo para FrankenPHP worker) |
@@ -77,6 +77,12 @@ visibilidad asimétrica y `new` sin paréntesis.
 Ciclo por fase: **diseña (arquitecto) → implementa (PHP) → revisa (DX) → ajusta → commit**.
 Una fase no se cierra con tests rojos, PHPStan con errores o el presupuesto de líneas excedido.
 
+### Regla obligatoria: la seguridad y la corrección nunca se pagan con recortes
+
+El presupuesto de líneas frena funciones de más, no comprobaciones. Ningún recorte puede quitar una
+validación, una comprobación de seguridad o un caso de error, ni comprimir el código hasta hacerlo
+ilegible. Si una corrección no cabe, se aplica igual y se revisa el presupuesto con el usuario.
+
 ### Regla obligatoria: prohibido malgastar tokens
 
 Vale para todos los agentes y para cada fase, sin excepción:
@@ -115,3 +121,4 @@ Vale para todos los agentes y para cada fase, sin excepción:
 3. Sin MySQL: Postgres + SQLite.
 4. Colas, scheduler y caché fuera del núcleo (plugins posteriores).
 5. Prohibido malgastar tokens (sección 5).
+6. Tope del núcleo: 2.000 líneas de lógica; la seguridad y la corrección nunca se pagan con recortes (sección 5).

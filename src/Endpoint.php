@@ -7,17 +7,20 @@ namespace Dot;
 use Dot\Auth\User;
 use Dot\Http\Request;
 use Dot\Validation\Schema;
+use Dot\Validation\Transition;
 use Dot\Validation\Validator;
 
 /**
  * Ruta como dato inspeccionable: método, path, handler, reglas, middleware y metadatos.
  *
  * @phpstan-type Handler \Closure|class-string
- * @phpstan-type Rules array<string, string|list<string>>
+ * @phpstan-type Rules array<string, string|list<string|Transition>>
+ * @phpstan-type Tool array{name: string, description: string, title: string|null}
  */
 final readonly class Endpoint
 {
     public const string PARAM = '~\{(\w+)\}~';
+    private const string TOOL = '~^[\w-]{1,64}$~';
 
     /**
      * @param Handler $handler closure o clase invocable (acción)
@@ -25,6 +28,7 @@ final readonly class Endpoint
      * @param Rules $rules
      * @param list<Handler> $middleware
      * @param (\Closure(User, Request): bool)|null $guard tras la auth y antes de through() y del Validator
+     * @param Tool|null $tool herramienta MCP (->mcp())
      */
     public function __construct(
         public string $method,
@@ -35,6 +39,7 @@ final readonly class Endpoint
         public array $middleware = [],
         public ?Schema $schema = null,
         public ?\Closure $guard = null,
+        public ?array $tool = null,
     ) {}
 
     /** @param Handler $handler */
@@ -74,6 +79,21 @@ final readonly class Endpoint
 
     #[\NoDiscard] public function group(string $name): self { return $this->with('group', $name); }
 
+    /** La publica como herramienta MCP; sin $name: método y segmentos, {id} → by_id (get_orders_by_id). */
+    #[\NoDiscard] public function mcp(string $description, ?string $title = null, ?string $name = null): self
+    {
+        $slug = trim(preg_replace(['~\{(\w+)\}~', '~\W+~'], ['by_$1', '_'], $this->path) ?? '', '_');
+        $name ??= rtrim(strtolower($this->method) . "_$slug", '_');
+        if (trim($description) === '' || preg_match(self::TOOL, $name) !== 1) {
+            $why = 'necesita descripción y un nombre de 1 a 64 caracteres [A-Za-z0-9_-]';
+            throw new \LogicException("->mcp() de $this->method $this->path $why (llegó «{$name}»)");
+        }
+        return clone($this, ['tool' => ['name' => $name, 'description' => trim($description), 'title' => $title]]);
+    }
+
+    /** Idempotency-Key: repite la respuesta guardada durante $seconds (solo POST y PATCH). */
+    #[\NoDiscard] public function idempotent(int $seconds = 86400): self { return $this->with('idempotent', $seconds); }
+
     /** @param \Closure(User, Request): bool $check 403 si no devuelve true */
     #[\NoDiscard] public function guard(\Closure $check): self { return clone($this, ['guard' => $check]); }
 
@@ -93,13 +113,11 @@ final readonly class Endpoint
      */
     #[\NoDiscard] public function compile(Validator $validator, array $services = []): self
     {
-        if (is_string($this->handler)) {
-            self::invocable($this->handler, 'la acción', $services);
+        if (isset($this->meta['idempotent']) && !in_array(strtoupper($this->method), ['POST', 'PATCH'], true)) {
+            throw new \LogicException("->idempotent() solo vale en POST y PATCH ($this->method $this->path)");
         }
-        foreach ($this->middleware as $middleware) {
-            if (is_string($middleware)) {
-                self::invocable($middleware, 'el middleware', $services);
-            }
+        foreach ([$this->handler, ...$this->middleware] as $i => $class) {
+            is_string($class) && self::invocable($class, $i === 0 ? 'la acción' : 'el middleware', $services);
         }
         $rules = $this->rules();
         return clone($this, ['schema' => $rules === [] ? null : $validator->schema($rules)]);

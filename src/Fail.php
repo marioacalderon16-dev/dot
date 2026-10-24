@@ -88,8 +88,11 @@ class Fail extends \RuntimeException
         return new self(405, 'method_not_allowed', 'Method Not Allowed', ['allow' => $allow], $header);
     }
 
-    public function toResponse(): Response
+    /** @param bool $debug añade la causa (previous) en details.cause */
+    public function toResponse(bool $debug = false): Response
     {
-        return Response::error($this->status, $this->error, $this->getMessage(), $this->details, $this->headers);
+        $cause = $debug ? $this->getPrevious()?->getMessage() : null;
+        $details = $cause === null ? $this->details : [...$this->details, 'cause' => $cause];
+        return Response::error($this->status, $this->error, $this->getMessage(), $details, $this->headers);
     }
 }

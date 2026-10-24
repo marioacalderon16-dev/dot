@@ -13,7 +13,7 @@ use Dot\Http\Response;
  * Analiza reglas en Schemas y valida la entrada. Como etapa del kernel va justo antes del handler
  * y deja los datos validados en el atributo `dot.input`.
  *
- * @phpstan-type Rule \Closure(mixed $value, list<string> $args, string $field, array<mixed> $data): ?string
+ * @phpstan-type Rule \Closure(mixed $value, list<mixed> $args, string $field, array<mixed> $data): ?string
  */
 final readonly class Validator
 {
@@ -158,7 +158,7 @@ final readonly class Validator
         foreach ($f->checks as [$rule, $args]) {
             $error = isset($this->custom[$rule])
                 ? $this->custom[$rule]($value, $args, $key, $input)
-                : self::check($rule, $args, $value, $key, $input);
+                : self::check($rule, array_values(array_filter($args, is_string(...))), $value, $key, $input);
             if ($error !== null) {
                 $errors[$key][] = strtr($error, [':field' => $key]);
             }

@@ -12,14 +12,16 @@ use Dot\Fail;
  * exportable (sin closures) y los archivos se cargan perezosamente al casar.
  *
  * @phpstan-type Route array{file: string, method: string, path: string, params: list<string>,
- *     roles: list<string>|null, guard: bool}
+ *     roles: list<string>|null, guard: bool, tool: Tool|null}
+ * @phpstan-import-type Tool from Endpoint
  * @phpstan-type Table array{
  *     v: int, routes: list<Route>, static: array<string, array<string, int>>, dynamic: array<string, string>,
+ *     tools: array<string, int>,
  * }
  */
 final class Router
 {
-    private const int VERSION = 3;
+    private const int VERSION = 4;
 
     /**
      * @param Table $table
@@ -92,6 +94,12 @@ final class Router
         throw $allow === [] ? Fail::notFound() : Fail::methodNotAllowed($allow);
     }
 
+    /** @return array<string, int> nombre de herramienta MCP => índice de ruta, sin cargar archivos */
+    public function tools(): array { return $this->table['tools']; }
+
+    /** @return list<Route> tabla pública de rutas (comando routes, OpenAPI) */
+    public function routes(): array { return $this->table['routes']; }
+
     /** @return iterable<int, Endpoint> */
     public function endpoints(): iterable
     {
@@ -100,8 +108,8 @@ final class Router
         }
     }
 
-    /** @return array{int, array<string, string>}|null índice de ruta y parámetros */
-    private function find(string $method, string $path): ?array
+    /** @return array{int, array<string, string>}|null índice y parámetros (método en mayúsculas, path normalizado) */
+    public function find(string $method, string $path): ?array
     {
         if (isset($this->table['static'][$method][$path])) {
             return [$this->table['static'][$method][$path], []];
@@ -118,7 +126,7 @@ final class Router
         return [$idx, $params];
     }
 
-    private function endpoint(int $idx): Endpoint
+    public function endpoint(int $idx): Endpoint
     {
         $file = $this->table['routes'][$idx]['file'];
         if (!isset($this->loaded[$idx]) && !is_file("$this->dir/$file")) {
@@ -160,7 +168,7 @@ final class Router
      */
     private static function build(string $dir, ?\Closure $prepare, array $scope): array
     {
-        $routes = $static = $dynamic = $seen = $loaded = [];
+        $routes = $static = $dynamic = $seen = $loaded = $tools = [];
         foreach (self::scan($dir) as $file) {
             $endpoint = self::load($dir, $file, $prepare, $scope);
             [$method, $path] = [strtoupper($endpoint->method), self::normalize($endpoint->path)];
@@ -175,11 +183,15 @@ final class Router
                 throw new \LogicException("Rutas que chocan: {$seen[$key]} y $where");
             }
             $seen[$key] = $where;
+            if (($tool = $endpoint->tool) !== null && isset($tools[$tool['name']])) {
+                throw new \LogicException("Herramienta MCP «{$tool['name']}» repetida en $where");
+            }
             $loaded[$idx = count($routes)] = $endpoint;
+            $tool === null || $tools[$tool['name']] = $idx;
             $roles = $endpoint->meta['roles'] ?? null;
             $roles = is_array($roles) ? array_values(array_filter($roles, is_string(...))) : null;
             $routes[] = ['file' => $file, 'method' => $method, 'path' => $path, 'params' => $params,
-                'roles' => $roles, 'guard' => $endpoint->guard !== null];
+                'roles' => $roles, 'guard' => $endpoint->guard !== null, 'tool' => $tool];
             if ($params === []) {
                 $static[$method][$path] = $idx;
             } else {
@@ -193,7 +205,8 @@ final class Router
             $alternatives = array_map(fn (int $idx) => self::pattern($routes[$idx]['path']) . "(*MARK:$idx)", $indexes);
             $regexes[$method] = '~^(?|' . implode('|', $alternatives) . ')$~';
         }
-        return [['v' => self::VERSION, 'routes' => $routes, 'static' => $static, 'dynamic' => $regexes], $loaded];
+        $table = ['v' => self::VERSION, 'routes' => $routes, 'static' => $static, 'dynamic' => $regexes];
+        return [[...$table, 'tools' => $tools], $loaded];
     }
 
     /** @return list<string> rutas relativas a $dir, sin los archivos que empiezan por _ */

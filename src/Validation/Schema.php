@@ -60,6 +60,10 @@ final readonly class Schema
         [$required, $nullable, $trim, $hasDefault] = [false, false, false, false];
         [$default, $type, $checks, $each] = [null, null, [], null];
         foreach ($list as $rule) {
+            if ($rule instanceof Transition) {
+                $checks[] = ['transition', [$rule]];
+                continue;
+            }
             if (!is_string($rule)) {
                 throw new \LogicException($shape);
             }
@@ -98,6 +102,9 @@ final readonly class Schema
     private static function check(string $field, string $rule, array $args, array $known, bool $inline): void
     {
         $where = "en el campo «{$field}»";
+        if ($rule === 'transition') {
+            throw new \LogicException("transition $where se declara con Rules::transition(), no como texto");
+        }
         if (!isset($known[$rule])) {
             throw new \LogicException("regla desconocida «{$rule}» $where" . self::suggest($rule, array_keys($known)));
         }

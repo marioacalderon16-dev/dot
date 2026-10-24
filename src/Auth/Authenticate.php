@@ -21,19 +21,34 @@ final readonly class Authenticate
         if (!is_array($roles)) {
             return $next($r);
         }
-        $roles = array_filter($roles, is_string(...));
-        [$scheme, $token] = explode(' ', $r->header('authorization') ?? '', 2) + [1 => ''];
-        try {
-            $user = User::fromClaims($this->jwt->decode(strcasecmp($scheme, 'Bearer') === 0 ? trim($token) : ''));
-        } catch (\UnexpectedValueException $x) {
-            throw Fail::unauthorized($x);
-        }
+        $roles = array_values(array_filter($roles, is_string(...)));
+        $user = $this->identify($r) ?? throw Fail::unauthorized();
         $why = match (true) {
-            $roles !== [] && array_intersect($roles, $user->roles) === [] => 'roles: ' . implode(', ', $roles),
+            !self::allows($user, $roles) => 'roles: ' . implode(', ', $roles),
             $e->guard !== null && ($e->guard)($user, $r) !== true => 'guard',
             default => null,
         };
         return $why === null ? $next($r->withAttribute('user', $user))
             : throw Fail::forbidden(cause: new \UnexpectedValueException($why));
+    }
+
+    /** null sin cabecera Authorization; 401 si el token no vale */
+    public function identify(Request $r): ?User
+    {
+        [$scheme, $token] = explode(' ', $header = $r->header('authorization') ?? '', 2) + [1 => ''];
+        if ($header === '') {
+            return null;
+        }
+        try {
+            return User::fromClaims($this->jwt->decode(strcasecmp($scheme, 'Bearer') === 0 ? trim($token) : ''));
+        } catch (\UnexpectedValueException $x) {
+            throw Fail::unauthorized($x);
+        }
+    }
+
+    /** @param list<string>|null $roles null = pública; [] = basta un token; si no, uno de los roles */
+    public static function allows(?User $u, ?array $roles): bool
+    {
+        return $roles === null || ($u !== null && ($roles === [] || array_intersect($roles, $u->roles) !== []));
     }
 }
