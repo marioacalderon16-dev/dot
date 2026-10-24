@@ -37,9 +37,11 @@ final readonly class Response
      * @param array<string, mixed> $details
      * @param Headers $headers
      */
-    public static function error(int $status, string $error, string $message, array $details = [], array $headers = []): self
-    {
-        $body = ['status' => $status, 'code' => $error, 'message' => $message] + ($details === [] ? [] : ['details' => $details]);
+    public static function error(
+        int $status, string $error, string $message, array $details = [], array $headers = [],
+    ): self {
+        $body = ['status' => $status, 'code' => $error, 'message' => $message];
+        $body += $details === [] ? [] : ['details' => $details];
         return self::json(['error' => $body], $status, $headers);
     }
 
@@ -50,7 +52,10 @@ final readonly class Response
 
     #[\NoDiscard] public function withStatus(int $status): self { return clone($this, ['status' => $status]); }
     public function header(string $name): ?string { return $this->headers[strtolower($name)] ?? null; }
-    public function data(): mixed { return $this->body === '' ? null : json_decode($this->body, true, flags: JSON_THROW_ON_ERROR); }
+    public function data(): mixed
+    {
+        return $this->body === '' ? null : json_decode($this->body, true, flags: JSON_THROW_ON_ERROR);
+    }
 
     public function emit(): void
     {

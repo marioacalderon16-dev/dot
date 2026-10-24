@@ -36,6 +36,16 @@ return [
         T::same([], $big, 'archivos demasiado largos');
     },
 
+    'ninguna línea del núcleo pasa de 120 caracteres' => function () use ($lines, $root): void {
+        $long = [];
+        foreach (array_keys($lines("$root/src")) as $file) {
+            foreach (file($file) ?: [] as $n => $line) {
+                mb_strlen(rtrim($line, "\n")) > 120 && $long[] = basename($file) . ':' . ($n + 1);
+            }
+        }
+        T::same([], $long, 'líneas demasiado largas');
+    },
+
     'la CLI cabe en 500 líneas' => function () use ($lines, $root): void {
         $total = array_sum($lines("$root/cli"));
         T::true($total <= 500, "cli/ tiene $total líneas (máximo 500)");

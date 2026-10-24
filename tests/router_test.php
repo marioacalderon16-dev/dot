@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 use Dot\Fail;
 use Dot\Routing\Router;
+use Dot\Endpoint;
 use Dot\Tests\T;
+use Dot\Validation\Validator;
 
 $router = Router::fromDirectory(__DIR__ . '/fixtures/endpoints');
 $fail = fn (callable $fn) => ($e = T::throws(Fail::class, $fn)) instanceof Fail ? $e : throw new LogicException();
+$compile = fn (Endpoint $e) => $e->compile(new Validator());
 $broken = fn (string $dir) => T::throws(LogicException::class, fn () => Router::fromDirectory(__DIR__ . "/fixtures/$dir"))->getMessage();
 
 return [
@@ -39,4 +42,18 @@ return [
         T::true(str_contains($msg, 'invalid/bad.php devolvió int') && str_contains($msg, '¿falta return?'), $msg);
     },
     'param urlencoded decodificado' => fn () => T::same(['id' => 'a b/ñ'], $router->match('GET', '/users/a%20b%2F%C3%B1')[1]),
+    'error al compilar cita archivo y ruta' => function () use ($compile): void {
+        $e = T::throws(LogicException::class, fn () => Router::fromDirectory(__DIR__ . '/fixtures/badrules', prepare: $compile));
+        T::true(str_contains($e->getMessage(), 'badrules/a.php: POST /users: regla desconocida «nope»'), $e->getMessage());
+        T::true($e->getPrevious() instanceof LogicException);
+    },
+    'la caché no contiene reglas' => function () use ($compile): void {
+        $file = sys_get_temp_dir() . '/dot-rules-' . bin2hex(random_bytes(6)) . '.php';
+        Router::fromDirectory(__DIR__ . '/fixtures/validation', $file, true, $compile);
+        $code = (string) file_get_contents($file);
+        unlink($file);
+        T::true(str_contains($code, '/signup') && !str_contains($code, 'email') && !str_contains($code, 'required'), $code);
+        $cached = Router::fromDirectory(__DIR__ . '/fixtures/validation', prepare: $compile);
+        T::true($cached->match('POST', '/signup')[0]->schema !== null);
+    },
 ];

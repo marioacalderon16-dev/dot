@@ -4,25 +4,134 @@ declare(strict_types=1);
 
 namespace Dot;
 
-/** Ruta como dato inspeccionable: método, path, handler y metadatos. */
+use Dot\Validation\Schema;
+use Dot\Validation\Validator;
+
+/**
+ * Ruta como dato inspeccionable: método, path, handler, reglas, middleware y metadatos.
+ *
+ * @phpstan-type Handler \Closure|class-string
+ * @phpstan-type Rules array<string, string|list<string>>
+ */
 final readonly class Endpoint
 {
     public const string PARAM = '~\{(\w+)\}~';
 
-    /** @param array<string, mixed> $meta */
-    public function __construct(public string $method, public string $path, public \Closure $handler, public array $meta = []) {}
+    /**
+     * @param Handler $handler closure o clase invocable (acción)
+     * @param array<string, mixed> $meta
+     * @param Rules $rules
+     * @param list<Handler> $middleware
+     */
+    public function __construct(
+        public string $method,
+        public string $path,
+        public \Closure|string $handler,
+        public array $meta = [],
+        public array $rules = [],
+        public array $middleware = [],
+        public ?Schema $schema = null,
+    ) {}
 
-    public static function get(string $path, \Closure $handler): self { return new self('GET', $path, $handler); }
-    public static function post(string $path, \Closure $handler): self { return new self('POST', $path, $handler); }
-    public static function put(string $path, \Closure $handler): self { return new self('PUT', $path, $handler); }
-    public static function patch(string $path, \Closure $handler): self { return new self('PATCH', $path, $handler); }
-    public static function delete(string $path, \Closure $handler): self { return new self('DELETE', $path, $handler); }
-    #[\NoDiscard] public function with(string $key, mixed $value): self { return clone($this, ['meta' => [...$this->meta, $key => $value]]); }
+    /** @param Handler $handler */
+    public static function get(string $path, \Closure|string $handler): self
+    {
+        return new self('GET', $path, $handler);
+    }
+
+    /** @param Handler $handler */
+    public static function post(string $path, \Closure|string $handler): self
+    {
+        return new self('POST', $path, $handler);
+    }
+
+    /** @param Handler $handler */
+    public static function put(string $path, \Closure|string $handler): self
+    {
+        return new self('PUT', $path, $handler);
+    }
+
+    /** @param Handler $handler */
+    public static function patch(string $path, \Closure|string $handler): self
+    {
+        return new self('PATCH', $path, $handler);
+    }
+
+    /** @param Handler $handler */
+    public static function delete(string $path, \Closure|string $handler): self
+    {
+        return new self('DELETE', $path, $handler);
+    }
+
+    #[\NoDiscard] public function with(string $key, mixed $value): self
+    {
+        return clone($this, ['meta' => [...$this->meta, $key => $value]]);
+    }
+
+    #[\NoDiscard] public function group(string $name): self { return $this->with('group', $name); }
+
+    /** @param Rules $rules mandan sobre Accion::rules() */
+    #[\NoDiscard] public function expects(array $rules): self { return clone($this, ['rules' => $rules]); }
+
+    /** @param Handler ...$middleware */
+    #[\NoDiscard] public function through(\Closure|string ...$middleware): self
+    {
+        return clone($this, ['middleware' => [...$this->middleware, ...array_values($middleware)]]);
+    }
+
+    /** Comprueba acción y middleware y analiza las reglas; lo hace el Router al cargar el archivo. */
+    #[\NoDiscard] public function compile(Validator $validator): self
+    {
+        if (is_string($this->handler)) {
+            self::invocable($this->handler, 'la acción');
+        }
+        foreach ($this->middleware as $middleware) {
+            if (is_string($middleware)) {
+                self::invocable($middleware, 'el middleware');
+            }
+        }
+        $rules = $this->rules();
+        return clone($this, ['schema' => $rules === [] ? null : $validator->schema($rules)]);
+    }
 
     /** @return list<string> nombres de los {parámetros} del path */
     public function params(): array
     {
         preg_match_all(self::PARAM, $this->path, $m);
         return $m[1];
+    }
+
+    /** @return array<mixed> expects() o, si no hay, el rules() estático de la acción */
+    private function rules(): array
+    {
+        $handler = $this->handler;
+        if ($this->rules !== [] || !is_string($handler) || !method_exists($handler, 'rules')) {
+            return $this->rules;
+        }
+        $method = new \ReflectionMethod($handler, 'rules');
+        if (!$method->isStatic()) {
+            throw new \LogicException("rules() de $handler debe ser static");
+        }
+        $rules = $method->invoke(null);
+        if (!is_array($rules)) {
+            $type = get_debug_type($rules);
+            throw new \LogicException("rules() de $handler debe devolver un array, devolvió $type");
+        }
+        return $rules;
+    }
+
+    /** @param class-string $class */
+    private static function invocable(string $class, string $role): void
+    {
+        if (!class_exists($class)) {
+            throw new \LogicException("$role $class no existe: revisa el namespace y el autoload");
+        }
+        if (!method_exists($class, '__invoke')) {
+            throw new \LogicException("$role $class no tiene __invoke()");
+        }
+        if ((new \ReflectionClass($class)->getConstructor()?->getNumberOfRequiredParameters() ?? 0) > 0) {
+            $reason = "$role se crea con new $class()";
+            throw new \LogicException("el constructor de $class no puede exigir argumentos: $reason");
+        }
     }
 }

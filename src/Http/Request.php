@@ -38,7 +38,8 @@ final readonly class Request
         [$path, $qs] = explode('?', $uri, 2) + [1 => ''];
         parse_str($qs, $query);
         $headers = array_change_key_case($headers) + ($json === null ? [] : ['content-type' => 'application/json']);
-        return new self(strtoupper($method), $path, $query, $headers, $json === null ? '' : json_encode($json, JSON_THROW_ON_ERROR));
+        $body = $json === null ? '' : json_encode($json, JSON_THROW_ON_ERROR);
+        return new self(strtoupper($method), $path, $query, $headers, $body);
     }
 
     public static function fromGlobals(): self
@@ -51,7 +52,8 @@ final readonly class Request
             }
         }
         $path = explode('?', $server['REQUEST_URI'] ?? '/', 2)[0];
-        return new self(strtoupper($server['REQUEST_METHOD'] ?? 'GET'), $path, $_GET, $headers, file_get_contents('php://input') ?: '');
+        $body = file_get_contents('php://input') ?: '';
+        return new self(strtoupper($server['REQUEST_METHOD'] ?? 'GET'), $path, $_GET, $headers, $body);
     }
 
     /** @return array<mixed> */
