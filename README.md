@@ -22,6 +22,38 @@ vendor/bin/dot call GET /health   # {"ok":true}
 vendor/bin/dot serve              # http://127.0.0.1:8000
 ```
 
+`.env.example` trae `APP_DEBUG=0`; para desarrollo local pon `APP_DEBUG=1` en tu `.env` (errores con causa y traza).
+
+### Con usuarios y login: `--auth`
+
+```bash
+php bin/dot new mi-api --auth
+cd mi-api && vendor/bin/dot migrate
+echo "$ADMIN_PASSWORD" | php bin/admin.php admin@example.com             # crea el admin
+echo "$NUEVA" | php bin/admin.php ana@example.com --promote               # promueve a uno existente
+```
+
+Copia `skeleton-auth/` encima del esqueleto: register, login, logout, `GET|PATCH /me` y `/users` (grupo admin,
+con revoke) con argon2id, límite de intentos en la DB, auditoría en `error_log` y tests; su `README.md` lo
+detalla. Cada token lleva `tv` y `config/auth.php` lo contrasta con la DB en cada petición: logout, cambiar la
+contraseña o el email, degradar, revocar o borrar a un usuario corta sus sesiones al instante. Los tokens duran
+`AUTH_TTL` (1 h) y no hay refresh. Variables: `AUTH_REGISTRATION`, `AUTH_TTL`, `AUTH_WINDOW`, `AUTH_MAX_PAIR`,
+`AUTH_MAX_EMAIL`, `AUTH_MAX_IP`, `AUTH_MAX_REGISTER` y `TRUST_PROXY_HOPS`.
+
+### Detrás de un proxy: `TRUST_PROXY_HOPS`
+
+El servicio `clientIp` (`($clientIp)($request)`) da la IP del cliente. Con `0` usa `REMOTE_ADDR` y avisa una vez
+por proceso si llega `X-Forwarded-For`. En Railway pon `1`: la IP sale de `X-Forwarded-For`, contando desde la
+derecha. **Con hops ≥ 1 la app no debe ser accesible sin pasar por el proxy**: quien llegue directo puede
+inventarse la cabecera y elegir su IP (y saltarse los límites por IP).
+
+### CORS: `CORS_ORIGINS`
+
+Lista explícita separada por comas (`https://app.example.com,http://localhost:5173`); `*` no arranca. El kernel
+responde el preflight `OPTIONS` con 204 antes de rutas y auth (Allow-Methods, Allow-Headers `Authorization,
+Content-Type, Idempotency-Key`, Max-Age 600) y añade `Access-Control-Allow-Origin` solo a los orígenes de la
+lista, más `Vary: Origin`. Sin credenciales: la auth va por `Authorization: Bearer`. Vacía, CORS no se activa.
+
 De cero a la primera respuesta 200 en unos 4 s. `composer create-project dot/skeleton` todavía no
 funciona: el paquete no está publicado.
 
@@ -29,6 +61,7 @@ funciona: el paquete no está publicado.
 
 - **Endpoints por archivo.** Cada archivo de `endpoints/` devuelve un `Endpoint::get|post|put|patch|delete()`.
   El handler recibe `array $input` (cuerpo, query y `{params}` del path) y, si lo pide, `Request $req`.
+  Una acción recibe `(array $data, ?User $user, Request $req)`; el tercero es opcional.
 - **Validación** declarativa con `->expects([...])`: cadena (`'required|string|max:20'`) o lista de reglas.
   Las reglas `exists` y `unique` consultan la base de datos. Las reglas propias van en `config/rules.php`:
   `return ['slug' => fn ($valor, $args, $campo, $datos) => /* null o el mensaje de error */];`.
@@ -74,7 +107,7 @@ Un fallo en cualquier paso corta la cadena con una respuesta de error.
 
 | Comando | Qué hace |
 |---|---|
-| `new <dir> [--no-install]` | Crea un proyecto nuevo |
+| `new <dir> [--auth] [--no-install]` | Crea un proyecto nuevo (`--auth`: usuarios, login y admin) |
 | `serve [--host=] [--port=]` | Arranca el servidor de desarrollo |
 | `call METHOD /ruta [json\|-] [--token=] [--as=ID --roles=a,b]` | Llama a una ruta en proceso |
 | `routes [--json] [--mcp]` | Lista las rutas (o solo las herramientas MCP) |

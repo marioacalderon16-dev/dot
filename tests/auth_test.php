@@ -107,6 +107,60 @@ return [
         T::true(str_contains(authCall($debug, $authJwt, 'POST', '/guarded', [], [], [])->body, '"cause":"guard"'));
         T::true(!str_contains(authCall($app, $authJwt, 'GET', '/staff', ['x'])->body, 'cause'));
     },
+    'config/auth.php: verify null da 401 y su User manda' => function () use ($authBoot, $authJwt): void {
+        $app = $authBoot('auth_verify', $authJwt, env: new Env(['REVOKED' => 'u2', 'ROLES' => 'admin']));
+        T::same(401, authCall($app, $authJwt, 'GET', '/me', ['user'], sub: 'u2')->status);
+        $r = authCall($app, $authJwt, 'GET', '/me', ['user']);
+        T::same([200, ['roles' => ['admin']]], [$r->status, $r->data()]);
+        T::same(200, authCall($app, $authJwt, 'GET', '/admin', ['user'])->status);
+        $app = $authBoot('auth_verify', $authJwt, env: new Env(['ROLES' => 'user']));
+        T::same(403, authCall($app, $authJwt, 'GET', '/admin', ['admin'])->status);
+    },
+    'config/auth.php malformado: LogicException al arrancar' => function () use ($authBoot, $authJwt): void {
+        foreach (["['verify' => 'strtolower']", "fn () => null", "['verify' => fn (\$u) => \$u, 'x' => 1]"] as $bad) {
+            $root = sys_get_temp_dir() . '/dot-authconf-' . bin2hex(random_bytes(4));
+            mkdir("$root/config", 0o777, true);
+            file_put_contents("$root/config/auth.php", "<?php return $bad;");
+            try {
+                $e = T::throws(LogicException::class, fn () => $authBoot('auth', $authJwt, root: $root));
+                T::true(str_contains($e->getMessage(), "['verify' => fn (User \$u): ?User]"), $e->getMessage());
+            } finally {
+                exec('rm -rf ' . escapeshellarg($root));
+            }
+        }
+    },
+    'la acción recibe la Request como tercer argumento; clientIp con TRUST_PROXY_HOPS' => function () use ($authBoot, $authJwt): void {
+        $app = $authBoot('auth_verify', $authJwt, env: new Env(['TRUST_PROXY_HOPS' => '1']));
+        $r = new Request('GET', '/who', headers: ['x-forwarded-for' => '6.6.6.6, 203.0.113.9'], remote: '10.0.0.1');
+        T::same(['path' => '/who', 'ip' => '203.0.113.9'], $app->handle($r)->data());
+        T::throws(LogicException::class, fn () => $authBoot('auth_verify', $authJwt, env: new Env(['TRUST_PROXY_HOPS' => 'x'])));
+    },
+    'CORS: preflight 204 antes de auth, Allow-Origin solo para la lista, Vary siempre' => function () use ($authBoot, $authJwt): void {
+        $env = new Env(['CORS_ORIGINS' => 'https://app.example.com, http://localhost:5173']);
+        $app = $authBoot('auth', $authJwt, env: $env);
+        $pre = fn (string $origin) => $app->handle(new Request('OPTIONS', '/me', headers: [
+            'origin' => $origin, 'access-control-request-method' => 'GET',
+            'access-control-request-headers' => 'authorization']));
+        $ok = $pre('https://app.example.com');
+        T::same([204, 'https://app.example.com', 'Origin'], [$ok->status, $ok->header('access-control-allow-origin'),
+            $ok->header('vary')]);
+        T::true(str_contains((string) $ok->header('access-control-allow-headers'), 'Authorization'));
+        T::true(str_contains((string) $ok->header('access-control-allow-methods'), 'PATCH'));
+        T::same('600', $ok->header('access-control-max-age'));
+        T::same(null, $ok->header('access-control-allow-credentials'));
+        $evil = $pre('https://evil.example');
+        T::same([204, null, null], [$evil->status, $evil->header('access-control-allow-origin'),
+            $evil->header('access-control-allow-methods')]);
+        $get = fn (string $origin) => $app->handle(new Request('GET', '/me', headers: ['origin' => $origin]));
+        T::same([401, 'http://localhost:5173', 'Origin'], [$get('http://localhost:5173')->status,
+            $get('http://localhost:5173')->header('access-control-allow-origin'), $get('http://x.test')->header('vary')]);
+        T::same(null, $get('http://x.test')->header('access-control-allow-origin'));
+        $plain = $authBoot('auth', $authJwt)->handle(new Request('GET', '/public', headers: ['origin' => 'http://x.test']));
+        T::same([null, null], [$plain->header('vary'), $plain->header('access-control-allow-origin')]);
+        foreach (['*', 'https://a.com/', 'a.com'] as $bad) {
+            T::throws(LogicException::class, fn () => $authBoot('auth', $authJwt, env: new Env(['CORS_ORIGINS' => $bad])));
+        }
+    },
     'la tabla de la caché lleva roles y guard por ruta' => function () use ($authBoot, $authRoot, $authJwt): void {
         $root = $authRoot('auth');
         $authBoot('auth', $authJwt, root: $root);

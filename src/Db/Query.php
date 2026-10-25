@@ -123,11 +123,11 @@ final readonly class Query
         return $this->db->rawFirst($sql, $this->bindings) !== null;
     }
 
-    /** @return array{data: list<Row>, page: int, per_page: int, total: int} per acotado a [1, $max] */
-    public function paginate(int $page, int $per = 20, int $max = 100): array
+    /** @return array{data: list<Row>, page: int, per_page: int, total: int} per en [1, $max]; $cols como get() */
+    public function paginate(int $page, int $per = 20, int $max = 100, string $cols = '*'): array
     {
         [$page, $per] = [max(1, $page), min(max(1, $per), max(1, $max))];
-        $data = $this->limit($per)->offset(($page - 1) * $per)->get();
+        $data = $this->limit($per)->offset(($page - 1) * $per)->get($cols);
         return ['data' => $data, 'page' => $page, 'per_page' => $per, 'total' => $this->count()];
     }
 

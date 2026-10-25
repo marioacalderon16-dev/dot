@@ -9,10 +9,14 @@ use Dot\Fail;
 use Dot\Http\Request;
 use Dot\Http\Response;
 
-/** Stage común: Bearer JWT (401), roles del grupo y guard (403); deja el User en el attribute 'user'. */
+/**
+ * Stage común: Bearer JWT (401), roles del grupo y guard (403); deja el User en el attribute 'user'.
+ * $verify (config/auth.php) revisa cada sesión decodificada: null = 401; el User que devuelve sustituye al del token.
+ */
 final readonly class Authenticate
 {
-    public function __construct(private Jwt $jwt) {}
+    /** @param (\Closure(User): ?User)|null $verify */
+    public function __construct(private Jwt $jwt, private ?\Closure $verify = null) {}
 
     /** @param \Closure(Request): Response $next */
     public function __invoke(Request $r, Endpoint $e, \Closure $next): Response
@@ -40,10 +44,12 @@ final readonly class Authenticate
             return null;
         }
         try {
-            return User::fromClaims($this->jwt->decode(strcasecmp($scheme, 'Bearer') === 0 ? trim($token) : ''));
+            $user = User::fromClaims($this->jwt->decode(strcasecmp($scheme, 'Bearer') === 0 ? trim($token) : ''));
         } catch (\UnexpectedValueException $x) {
             throw Fail::unauthorized($x);
         }
+        $user = $this->verify === null ? $user : ($this->verify)($user);
+        return $user ?? throw Fail::unauthorized(new \UnexpectedValueException('sesión revocada'));
     }
 
     /** @param list<string>|null $roles null = pública; [] = basta un token; si no, uno de los roles */

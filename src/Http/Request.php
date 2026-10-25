@@ -22,10 +22,11 @@ final readonly class Request
      * @param Headers $headers claves en minúsculas
      * @param array<string, string> $params
      * @param array<string, mixed> $attributes
+     * @param string $remote REMOTE_ADDR, el par TCP; ip() decide si fiarse de X-Forwarded-For
      */
     public function __construct(
         public string $method, public string $path, public array $query = [], public array $headers = [],
-        public string $body = '', public array $params = [], public array $attributes = [],
+        public string $body = '', public array $params = [], public array $attributes = [], public string $remote = '',
     ) {
         $this->json = self::decode($body, $headers['content-type'] ?? '');
     }
@@ -54,7 +55,21 @@ final readonly class Request
         }
         $path = explode('?', $server['REQUEST_URI'] ?? '/', 2)[0];
         $body = file_get_contents('php://input') ?: '';
-        return new self(strtoupper($server['REQUEST_METHOD'] ?? 'GET'), $path, $_GET, $headers, $body);
+        $method = strtoupper($server['REQUEST_METHOD'] ?? 'GET');
+        return new self($method, $path, $_GET, $headers, $body, remote: $server['REMOTE_ADDR'] ?? '');
+    }
+
+    /** IP del cliente: con $trustedHops > 0, la n-ésima de X-Forwarded-For por la derecha; si no vale, REMOTE_ADDR */
+    public function ip(int $trustedHops = 0): string
+    {
+        $xff = array_map(trim(...), explode(',', $this->header('x-forwarded-for') ?? ''));
+        $ip = $trustedHops > 0 ? ($xff[count($xff) - $trustedHops] ?? '') : $this->remote;
+        foreach ([$ip, $this->remote] as $candidate) {
+            if (filter_var($candidate, FILTER_VALIDATE_IP) !== false) {
+                return $candidate;
+            }
+        }
+        return '0.0.0.0';
     }
 
     /** @return array<mixed> */

@@ -9,6 +9,8 @@ use Dot\Auth\Groups;
 use Dot\Auth\Jwt;
 use Dot\Db\Db;
 use Dot\Db\DbRules;
+use Dot\Http\ClientIp;
+use Dot\Http\Cors;
 use Dot\Http\Idempotency;
 use Dot\Http\Request;
 use Dot\Http\Response;
@@ -35,6 +37,7 @@ final readonly class Kernel
         private array $stages = [],
         private array $services = [],
         private ?Server $mcp = null,
+        private ?Cors $cors = null,
     ) {}
 
     /**
@@ -57,7 +60,8 @@ final readonly class Kernel
         $jwt = $services['jwt'] ?? null;
         $secret = ($env->get('JWT_SECRET') ?? '') !== '';
         $jwt = $jwt instanceof Jwt ? $jwt : ($secret ? Jwt::fromEnv($env, $debug) : null);
-        $services = ['env' => $env, 'db' => $db, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
+        $base = ['env' => $env, 'db' => $db, 'clientIp' => ClientIp::fromEnv($env)];
+        $services = [...$base, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
         $dbRules = new DbRules($db);
         $rules = [...$dbRules->rules(), ...self::rules("$root/config/rules.php", $dbRules->rules())];
         $validator = new Validator($rules, DbRules::ARITY, $dbRules->compile());
@@ -67,7 +71,8 @@ final readonly class Kernel
         if ($jwt === null && ($route = $router->firstAuthenticated()) !== null) {
             throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
         }
-        $auth = $jwt === null ? null : new Authenticate($jwt);
+        $verify = self::verifier("$root/config/auth.php", $services);
+        $auth = $jwt === null ? null : new Authenticate($jwt, $verify);
         // La auditoría MCP firma los argumentos con una subclave derivada de JWT_SECRET o APP_KEY (Server::hmac).
         $key = $env->get('JWT_SECRET') ?: $env->get('APP_KEY') ?: '';
         $origins = array_values(array_filter(array_map(trim(...), explode(',', $env->get('MCP_ORIGINS') ?? ''))));
@@ -75,13 +80,21 @@ final readonly class Kernel
         $mcp = $router->tools() === [] ? null : new Server($router, $auth, $key, $origins, $name);
         $warn = 'Dot\\Mcp: define APP_KEY para que la auditoría lleve el HMAC de los argumentos (ahora args=-)';
         $mcp !== null && $key === '' && error_log($warn);
-        return new self($router, $validator, $debug, [...array_filter([$auth]), new Idempotency($db)], $services, $mcp);
+        $stages = [...array_filter([$auth]), new Idempotency($db)];
+        return new self($router, $validator, $debug, $stages, $services, $mcp, Cors::fromEnv($env));
     }
 
     /** el router compilado (comandos routes, tools, openapi) */
     public function router(): Router { return $this->router; }
 
+    /** con CORS_ORIGINS, el preflight se responde antes de rutas y auth, y toda respuesta lleva Vary: Origin */
     public function handle(Request $request): Response
+    {
+        $response = $this->cors?->preflight($request) ?? $this->dispatch($request);
+        return $this->cors?->decorate($request, $response) ?? $response;
+    }
+
+    private function dispatch(Request $request): Response
     {
         try {
             if ($this->mcp !== null && $request->path === '/mcp') {
@@ -120,7 +133,7 @@ final readonly class Kernel
     {
         $handler = $endpoint->handler;
         return fn (Request $r): Response => self::response(is_string($handler)
-            ? $this->instance($handler)($r->attribute('dot.input'), $r->attribute('user'))
+            ? $this->instance($handler)($r->attribute('dot.input'), $r->attribute('user'), $r)
             : $handler($r->attribute('dot.input'), $r));
     }
 
@@ -155,6 +168,25 @@ final readonly class Kernel
             $out[$name] = $rule;
         }
         return $out;
+    }
+
+    /**
+     * config/auth.php, con los servicios en el ámbito como los endpoints, devuelve ['verify' => fn (User $u): ?User].
+     *
+     * @param array<string, object> $services
+     */
+    private static function verifier(string $file, array $services): ?\Closure
+    {
+        if (!is_file($file)) {
+            return null;
+        }
+        $conf = (static function (string $__f, array $__s): mixed {
+            extract($__s, EXTR_SKIP);
+            return require $__f;
+        })($file, $services);
+        $ok = is_array($conf) && array_keys($conf) === ['verify'] && $conf['verify'] instanceof \Closure;
+        $bad = "$file debe devolver ['verify' => fn (User \$u): ?User] (claves admitidas: verify)";
+        return $ok ? $conf['verify'] : throw new \LogicException($bad);
     }
 
     private static function response(mixed $result): Response

@@ -155,6 +155,20 @@ $tests = [
             T::throws(LogicException::class, fn () => $db->table('t')->where('id', $op, 1));
         }
     },
+    'SQLite bloqueado por otra escritura: 409 reintentable, no 500' => function (): void {
+        $file = sys_get_temp_dir() . '/dot-busy-' . bin2hex(random_bytes(4)) . '.sqlite';
+        try {
+            [$a, $b] = [Db::fromUrl("sqlite:$file"), Db::fromUrl("sqlite:$file")];
+            $a->exec('CREATE TABLE t (n INTEGER)');
+            $b->exec('PRAGMA busy_timeout = 0');
+            $a->exec('BEGIN EXCLUSIVE');
+            $e = T::throws(Fail::class, fn () => $b->table('t')->insert(['n' => 1]));
+            T::same([409, '1'], [$e instanceof Fail ? $e->status : 0, $e instanceof Fail ? $e->headers['retry-after'] ?? null : null]);
+            $a->exec('ROLLBACK');
+        } finally {
+            is_file($file) && unlink($file);
+        }
+    },
     'CRUD completo con find, value, count, exists y paginate' => function () use ($migrated): void {
         $users = $migrated()->table('users');
         T::same(['id' => 1, 'name' => 'Ana'], $users->insertReturning(['email' => 'a@x.co', 'name' => 'Ana'], 'id, name'));
@@ -168,6 +182,7 @@ $tests = [
         T::same([10, 2, 10, 25, 11], [count($page['data']), $page['page'], $page['per_page'], $page['total'], $page['data'][0]['id']]);
         T::same([5, 1], [count($users->paginate(3, 10)['data']), $users->paginate(0)['page']]);
         T::same([100, 1, 10], [$users->paginate(1, 500)['per_page'], $users->paginate(1, 0)['per_page'], $users->paginate(1, 50, 10)['per_page']]);
+        T::same([['id' => 1, 'name' => 'Ana']], $users->orderBy('id')->paginate(1, 1, cols: 'id, name')['data']);
         T::same(['correo' => 'a@x.co', 'n' => 'Ana'], $users->first('email AS correo, users.name as n'));
         T::same(1, $users->where('id', 1)->update(['name' => 'Ana B']));
         T::same('Ana B', $users->where('id', 1)->value('name'));
@@ -236,7 +251,7 @@ $tests = [
     },
     'constructor con parámetro desconocido falla al compilar' => function () use ($boot): void {
         $m = T::throws(LogicException::class, fn () => $boot('dbbad', Db::memory()))->getMessage();
-        T::true(str_contains($m, 'pide $mailer, que no es un servicio (disponibles: env, db)'), $m);
+        T::true(str_contains($m, 'pide $mailer, que no es un servicio (disponibles: env, db, clientIp)'), $m);
     },
     'sin DATABASE_URL arranca; 503 con la causa solo en debug' => function () use ($boot, $code): void {
         if (getenv('DATABASE_URL') !== false) {

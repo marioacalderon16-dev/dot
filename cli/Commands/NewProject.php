@@ -9,10 +9,10 @@ use Dot\Cli\Command;
 use Dot\Cli\Io;
 use Dot\Cli\Project;
 
-/** Crea un proyecto desde skeleton/: composer.json, .env con secretos nuevos y composer install. */
+/** Crea un proyecto desde skeleton/ (+ skeleton-auth/ con --auth), .env con secretos nuevos y composer install. */
 final readonly class NewProject implements Command
 {
-    public function summary(): string { return 'new <dir> [--no-install]  Crea un proyecto nuevo'; }
+    public function summary(): string { return 'new <dir> [--auth] [--no-install]  Crea un proyecto'; }
 
     public function run(Args $args, Io $io, Project $project): int
     {
@@ -25,6 +25,7 @@ final readonly class NewProject implements Command
         $dot = dirname(__DIR__, 2);
         try {
             self::copy("$dot/skeleton", $target);
+            $args->flag('auth') && self::copy("$dot/skeleton-auth", $target);
             is_dir("$target/var") || mkdir("$target/var");
             $new = new Project($target);
             $new->write('composer.json', self::composer($new, $dot));

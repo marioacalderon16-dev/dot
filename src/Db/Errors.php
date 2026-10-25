@@ -19,6 +19,10 @@ final class Errors
         if ($pg ? in_array($state, ['23502', '23514'], true) : $sqlite('~NOT NULL|CHECK constraint~')) {
             return new Fail(422, 'invalid', 'Unprocessable Content');
         }
+        // SQLite con otra escritura en curso (busy_timeout agotado o interbloqueo): conflicto, reintentable
+        if (!$pg && preg_match('~database (table )?is locked|SQLITE_BUSY~i', $msg) === 1) {
+            return new Fail(409, 'conflict', 'Conflict', headers: ['retry-after' => '1'], previous: $e);
+        }
         return $e;
     }
 

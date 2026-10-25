@@ -133,6 +133,7 @@ return [
         function (string $dir): void {
             T::true(is_file("$dir/endpoints/health.php") && is_file("$dir/tests/health_test.php"));
             T::true(is_file("$dir/database/migrations/.gitkeep") && is_dir("$dir/var"));
+            T::true(!is_file("$dir/config/auth.php") && !is_dir("$dir/app/Auth"), 'sin --auth no copia skeleton-auth');
             $composer = json_decode((string) file_get_contents("$dir/composer.json"), true);
             T::same([['type' => 'path', 'url' => dirname(__DIR__)]], dig($composer, 'repositories'));
             T::same(['dev', true], [dig($composer, 'minimum-stability'), dig($composer, 'prefer-stable')]);
@@ -142,6 +143,24 @@ return [
             T::same(0o600, fileperms("$dir/.env") & 0o777);
         },
     ),
+
+    'new --auth: copia skeleton-auth encima del esqueleto' => function (): void {
+        $dir = sys_get_temp_dir() . '/dot-cli-' . bin2hex(random_bytes(4));
+        try {
+            [$code, , $err] = dot(sys_get_temp_dir(), ['new', $dir, '--auth', '--no-install']);
+            T::same(0, $code, $err);
+            foreach (['config/auth.php', 'app/Auth/Users.php', 'bin/admin.php', 'endpoints/health.php'] as $f) {
+                T::true(is_file("$dir/$f"), "falta $f");
+            }
+            T::same(file_get_contents(dirname(__DIR__) . '/skeleton-auth/config/groups.php'),
+                file_get_contents("$dir/config/groups.php"));
+            $env = (string) file_get_contents("$dir/.env");
+            T::true(str_contains($env, 'TRUST_PROXY_HOPS=0') && str_contains($env, 'APP_DEBUG=0'), $env);
+            T::same(1, preg_match('~^JWT_SECRET=[\w-]{43}$~m', $env), $env);
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    },
 
     'new: se niega si el destino no está vacío' => fn () => withProject(function (string $dir): void {
         [$code, , $err] = dot('/', ['new', $dir, '--no-install']);
@@ -227,13 +246,13 @@ return [
     }, ['endpoints/echo.php' => endpoint("Endpoint::post('/echo', fn (\$i, \$r) => \$r->json())->group('public')")]),
 
     'call: --as firma un JWT local solo con APP_DEBUG=1' => fn () => withProject(function (string $dir): void {
-        [$code, $out] = dot($dir, ['call', 'GET', '/me', '--as=7', '--roles=admin']);
-        T::same([0, "{\"id\":\"7\"}\n"], [$code, $out]);
-        $env = str_replace('APP_DEBUG=1', 'APP_DEBUG=0', (string) file_get_contents("$dir/.env"));
-        file_put_contents("$dir/.env", $env);
         [$code, $out, $err] = dot($dir, ['call', 'GET', '/me', '--as=7']);
         T::same([1, ''], [$code, $out]);
         T::true(str_contains($err, 'APP_DEBUG=1'), $err);
+        $env = str_replace('APP_DEBUG=0', 'APP_DEBUG=1', (string) file_get_contents("$dir/.env"));
+        file_put_contents("$dir/.env", $env);
+        [$code, $out] = dot($dir, ['call', 'GET', '/me', '--as=7', '--roles=admin']);
+        T::same([0, "{\"id\":\"7\"}\n"], [$code, $out]);
     }, $me),
 
     'make:endpoint: crea con grupo y mcp, y no sobrescribe' => fn () => withProject(function (string $dir): void {

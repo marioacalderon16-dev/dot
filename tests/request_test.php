@@ -39,6 +39,38 @@ return [
         T::same('x', $r->withAttribute('user', 'x')->attribute('user'));
         T::same(null, $r->attribute('user'));
     },
+    'ip(): REMOTE_ADDR sin saltos; con n, la n-ésima XFF por la derecha; XFF falso' => function (): void {
+        $r = fn (string $xff, string $remote = '10.0.0.1')
+            => new Request('GET', '/', headers: ['x-forwarded-for' => $xff], remote: $remote);
+        T::same('10.0.0.1', $r('1.1.1.1, 2.2.2.2')->ip());
+        T::same('2.2.2.2', $r('6.6.6.6, 2.2.2.2')->ip(1));
+        T::same('6.6.6.6', $r('6.6.6.6, 2.2.2.2')->ip(2));
+        T::same('10.0.0.1', $r('1.1.1.1, no-es-ip')->ip(1));
+        T::same('10.0.0.1', $r('2.2.2.2')->ip(3));
+        T::same('::1', $r('', '::1')->ip(1));
+        T::same('0.0.0.0', $r('basura', '')->ip(1));
+        $saved = $_SERVER;
+        try {
+            $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'REMOTE_ADDR' => '192.0.2.7'];
+            T::same('192.0.2.7', Request::fromGlobals()->ip());
+        } finally {
+            $_SERVER = $saved;
+        }
+    },
+    'ClientIp: con 0 saltos y X-Forwarded-For avisa una sola vez por instancia' => function (): void {
+        $log = (string) tempnam(sys_get_temp_dir(), 'dot-ip');
+        $old = ini_set('error_log', $log);
+        try {
+            $ip = new Dot\Http\ClientIp();
+            $xff = new Request('GET', '/', headers: ['x-forwarded-for' => '6.6.6.6'], remote: '10.0.0.1');
+            T::same(['10.0.0.1', '10.0.0.1'], [$ip($xff), $ip($xff)]);
+            new Dot\Http\ClientIp(1)($xff);
+            T::same(1, substr_count((string) file_get_contents($log), 'TRUST_PROXY_HOPS=0'));
+        } finally {
+            ini_set('error_log', (string) $old);
+            unlink($log);
+        }
+    },
     'cabeceras insensibles a mayúsculas' => function (): void {
         $r = Request::create('GET', '/', headers: ['X-Api-Key' => 'k']);
         T::same(['k', 'k'], [$r->header('x-api-key'), $r->header('X-API-KEY')]);
