@@ -29,7 +29,9 @@ final readonly class NewProject implements Command
             is_dir("$target/var") || mkdir("$target/var");
             $new = new Project($target);
             $new->write('composer.json', self::composer($new, $dot));
-            $new->write('.env', (string) file_get_contents($new->path('.env.example')), 0o600);
+            $name = 'APP_NAME=' . (preg_replace('~[^\w-]~', '-', basename($target)) ?? 'api');
+            $env = preg_replace('~^APP_NAME=.*$~m', $name, (string) file_get_contents($new->path('.env.example')));
+            $new->write('.env', (string) $env, 0o600);
             KeyGenerate::put($new, 'JWT_SECRET');
             KeyGenerate::put($new, 'APP_KEY');
         } catch (\Throwable $e) {

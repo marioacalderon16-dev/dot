@@ -140,6 +140,7 @@ return [
             $env = (string) file_get_contents("$dir/.env");
             T::same(1, preg_match('~^JWT_SECRET=[\w-]{43}$~m', $env), $env);
             T::same(1, preg_match('~^APP_KEY=[\w-]{43}$~m', $env), $env);
+            T::same(1, preg_match('~^APP_NAME=' . preg_quote(basename($dir), '~') . '$~m', $env), 'APP_NAME = carpeta');
             T::same(0o600, fileperms("$dir/.env") & 0o777);
         },
     ),
