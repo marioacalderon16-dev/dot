@@ -91,6 +91,24 @@ $me = ['endpoints/me.php' => endpoint(
 )];
 
 return [
+    'bin/dot dentro de otro proyecto PHP (vendor ajeno) usa el autoload de Dot' => function (): void {
+        $dir = sys_get_temp_dir() . '/dot-foreign-' . bin2hex(random_bytes(4));
+        mkdir("$dir/vendor", 0o777, true);
+        file_put_contents("$dir/composer.json", '{}');
+        file_put_contents("$dir/vendor/autoload.php", "<?php\n");
+        try {
+            [$proc, $pipes] = spawn($dir, ['--help']);
+            fclose($pipes[0]);
+            $out = (string) stream_get_contents($pipes[1]);
+            $err = (string) stream_get_contents($pipes[2]);
+            array_map(fclose(...), [$pipes[1], $pipes[2]]);
+            T::same(0, proc_close($proc), $err);
+            T::true(str_contains($out, 'routes'), 'la ayuda lista los comandos');
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    },
+
     'consola: sin argumentos lista los comandos y X --help muestra el uso' => function (): void {
         [$code, $out] = dot('/', []);
         T::same(0, $code);

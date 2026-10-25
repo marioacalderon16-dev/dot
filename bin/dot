@@ -3,9 +3,16 @@
 
 declare(strict_types=1);
 
+// Autoload del proyecto que usa Dot (vendor/dot/dot) y, si no hay, el del propio paquete: un vendor ajeno
+// (otro framework en un directorio padre) no debe tapar las clases de Dot.
 $autoload = $GLOBALS['_composer_autoload_path'] ?? null;
 for ($dir = getcwd() ?: '.'; $autoload === null && dirname($dir) !== $dir; $dir = dirname($dir)) {
-    is_file("$dir/composer.json") && is_file("$dir/vendor/autoload.php") && $autoload = "$dir/vendor/autoload.php";
+    if (is_file("$dir/vendor/autoload.php") && is_dir("$dir/vendor/dot/dot")) {
+        $autoload = "$dir/vendor/autoload.php";
+    }
 }
 require $autoload ?? dirname(__DIR__) . '/vendor/autoload.php';
+if (!class_exists(Dot\Cli\Console::class)) {
+    require dirname(__DIR__) . '/vendor/autoload.php';
+}
 exit(Dot\Cli\Console::default()->run(array_values(array_slice($argv, 1)), Dot\Cli\Io::std()));

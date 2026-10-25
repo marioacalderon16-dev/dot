@@ -2,14 +2,21 @@
 
 declare(strict_types=1);
 
+use Dot\Env;
 use Dot\Http\Request;
 use Dot\Kernel;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+$root = dirname(__DIR__);
+require "$root/vendor/autoload.php";
 
-$kernel = Kernel::boot(dirname(__DIR__), debug: getenv('APP_DEBUG') === '1');
+// El entorno real gana a .env, como en Kernel::boot. Fuera de debug, ningún error sale al cliente.
+$debug = (getenv('APP_DEBUG') ?: (Env::read("$root/.env")['APP_DEBUG'] ?? '0')) === '1';
+ini_set('display_errors', $debug ? '1' : '0');
 
-if (!function_exists('frankenphp_handle_request')) {
+$kernel = Kernel::boot($root, debug: $debug);
+
+// FrankenPHP define frankenphp_handle_request() también en modo clásico; solo el worker trae FRANKENPHP_WORKER.
+if (getenv('FRANKENPHP_WORKER') !== '1' || !function_exists('frankenphp_handle_request')) {
     $kernel->handle(Request::fromGlobals())->emit();
     return;
 }
