@@ -46,6 +46,19 @@ emails existen; se mantiene hasta que haya verificación de email (pendiente: ne
 | `TRUST_PROXY_HOPS` | 0 | proxies delante; en Railway `1`. Con ≥ 1 la app solo debe ser accesible a través del proxy |
 | `CORS_ORIGINS` | vacía | orígenes del front separados por comas; `*` no se admite |
 
+## Asistentes de IA (MCP)
+
+Las rutas de administración de usuarios (listar, ver, actualizar y revocar sesiones) son herramientas MCP: un
+asistente las usa con los permisos del token con el que se conecta. Borrar no lo es a propósito.
+
+```bash
+TOKEN=$(php bin/admin.php admin@example.com --token --days=30)
+claude mcp add mi-api -e DOT_TOKEN="$TOKEN" -- sh -c "cd $(pwd) && vendor/bin/dot mcp"
+```
+
+El token vale hasta 90 días y se revoca como cualquier sesión: `POST /auth/logout`, `POST /users/{id}/revoke`
+o cambiando la contraseña. Para quitar el servidor de Claude Code: `claude mcp remove mi-api`.
+
 ## Añadir un campo a users
 
 1. Migración nueva, p. ej. `database/migrations/0002_users_phone.sql`: `ALTER TABLE users ADD COLUMN phone TEXT;`

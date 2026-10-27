@@ -102,4 +102,49 @@ return [
             is_file($file) && unlink($file);
         }
     },
+    'MCP: el admin ve y usa las herramientas de usuarios; un usuario normal no ve ninguna' => function (): void {
+        [$app, $db] = authApp();
+        [, $user] = register($app, 'ana@example.com');
+        $admin = admin($app, $db, 'root@example.com');
+        $rpc = fn (string $token, string $method, array $params = []) => call(
+            $app, 'POST', '/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params], $token,
+        );
+        T::same([], data($rpc($user, 'tools/list'), 'result', 'tools'));
+        $tools = array_column((array) data($rpc($admin, 'tools/list'), 'result', 'tools'), 'name');
+        sort($tools);
+        T::same(['get_users', 'get_users_by_id', 'patch_users_by_id', 'post_users_by_id_revoke'], $tools);
+        $r = $rpc($admin, 'tools/call', ['name' => 'get_users', 'arguments' => ['email' => 'ana@example.com']]);
+        T::true(data($r, 'result', 'isError') !== true, $r->body);
+        T::true(str_contains(text(data($r, 'result', 'content', '0', 'text')), 'ana@example.com'), $r->body);
+    },
+    'bin/admin.php --token: token de asistente con los roles del usuario, revocable' => function (): void {
+        $file = sys_get_temp_dir() . '/dot-agent-' . bin2hex(random_bytes(4)) . '.sqlite';
+        $secret = bin2hex(random_bytes(32));
+        try {
+            $db = Db::fromUrl("sqlite:$file");
+            new Migrator($db, dirname(__DIR__) . '/database/migrations')->run();
+            $id = (new Users($db))->create('root@example.com', 'Root', 'secreto-largo-1', ['user', 'admin']);
+            $run = function (string ...$args) use ($file, $secret): array {
+                $cmd = [PHP_BINARY, dirname(__DIR__) . '/bin/admin.php', ...array_values($args)];
+                $env = [...getenv(), 'DATABASE_URL' => "sqlite:$file", 'JWT_SECRET' => $secret];
+                $proc = proc_open($cmd, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, null, $env);
+                is_resource($proc) || throw new RuntimeException('proc_open falló');
+                fclose($pipes[0]);
+                $out = trim((string) stream_get_contents($pipes[1]));
+                $err = (string) stream_get_contents($pipes[2]);
+                return [proc_close($proc), $out, $err];
+            };
+            T::same(1, $run('nadie@example.com', '--token')[0]);
+            T::same(2, $run('root@example.com', '--token', '--days=91')[0]);
+            [$code, $token, $err] = $run('root@example.com', '--token', '--days=7');
+            T::same(0, $code, $err);
+            $services = ['env' => new Dot\Env(['JWT_SECRET' => $secret]), 'db' => $db];
+            $app = Dot\Kernel::boot(dirname(__DIR__), services: $services, freshRoutes: true, cache: false);
+            T::same(200, call($app, 'GET', '/users', token: $token)->status);
+            T::same(204, call($app, 'POST', "/users/$id/revoke", token: $token)->status);
+            T::same(401, call($app, 'GET', '/users', token: $token)->status);
+        } finally {
+            is_file($file) && unlink($file);
+        }
+    },
 ];

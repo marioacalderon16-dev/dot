@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 // Uso: php bin/admin.php <email> [nombre] [--promote]
+//      php bin/admin.php <email> --token [--days=30]
 // Crea un admin; si el email ya existe, solo con --promote: lo hace admin, le pone la contraseña nueva y cierra
 // sus sesiones. La contraseña se lee de STDIN, sin eco si es una terminal: echo "$PASS" | php bin/admin.php …
+// --token emite un token de larga duración (1-90 días) para un asistente de IA (dot mcp, DOT_TOKEN) con los roles
+// del usuario; se revoca como cualquier sesión: logout, POST /users/{id}/revoke o cambio de contraseña.
 
 use App\Auth\Passwords;
 use App\Auth\Users;
+use Dot\Auth\Jwt;
 use Dot\Db\Db;
 use Dot\Env;
 use Dot\Fail;
@@ -51,6 +55,23 @@ try {
     $db = Db::fromUrl($env->get('DATABASE_URL'), $root);
     $users = new Users($db);
     $account = $users->byEmailWithHash($email);
+    if (in_array('--token', $argv, true)) {
+        $account !== null || $fail("$email no existe: crea el usuario antes de emitirle un token");
+        $days = 30;
+        foreach ($argv as $arg) {
+            if (str_starts_with($arg, '--days=')) {
+                $days = filter_var(substr($arg, 7), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            }
+        }
+        is_int($days) && $days <= 90 || $fail('--days debe ser un entero entre 1 y 90', 2);
+        $claims = ['tv' => $account['tv'], 'agent' => true];
+        $token = Jwt::fromEnv($env)->issue($account['id'], $account['roles'], $claims, $days * 86400);
+        error_log(sprintf('dot.auth evento=token_asistente user=%s origen=cli dias=%d', $account['id'], $days));
+        fwrite(STDERR, "Token de asistente para $email, válido $days días; revócalo con logout o "
+            . "POST /users/{$account['id']}/revoke\n");
+        fwrite(STDOUT, "$token\n");
+        exit(0);
+    }
     if ($account !== null && !$promote) {
         $fail("$email ya existe: usa --promote para hacerlo admin (pedirá una contraseña nueva)");
     }

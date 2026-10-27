@@ -6,4 +6,5 @@ use App\Actions\ListUsers;
 use Dot\Endpoint;
 
 return Endpoint::get('/users', ListUsers::class)
-    ->group('admin');
+    ->group('admin')
+    ->mcp('Lista los usuarios paginados (page, per); filtra por email exacto con email');
