@@ -51,13 +51,17 @@ emails existen; se mantiene hasta que haya verificación de email (pendiente: ne
 Las rutas de administración de usuarios (listar, ver, actualizar y revocar sesiones) son herramientas MCP: un
 asistente las usa con los permisos del token con el que se conecta. Borrar no lo es a propósito.
 
-```bash
-TOKEN=$(php bin/admin.php admin@example.com --token --days=30)
-claude mcp add mi-api -e DOT_TOKEN="$TOKEN" -- sh -c "cd $(pwd) && vendor/bin/dot mcp"
-```
+1. Guarda un token de asistente en `.env` (fuera de git, permisos 0600):
+
+   ```bash
+   echo "DOT_TOKEN=$(php bin/admin.php admin@example.com --token --days=30)" >> .env
+   ```
+
+2. Abre el proyecto en Claude Code: `.mcp.json` registra el servidor `vendor/bin/dot mcp`, que lee `DOT_TOKEN`
+   de `.env`. Claude Code pide permiso la primera vez que lo usa.
 
 El token vale hasta 90 días y se revoca como cualquier sesión: `POST /auth/logout`, `POST /users/{id}/revoke`
-o cambiando la contraseña. Para quitar el servidor de Claude Code: `claude mcp remove mi-api`.
+o cambiando la contraseña. Para desconectar al asistente, borra `DOT_TOKEN` de `.env` y revoca el token.
 
 ## Añadir un campo a users
 

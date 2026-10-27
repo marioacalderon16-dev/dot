@@ -1,0 +1,8 @@
+{
+    "mcpServers": {
+        "api": {
+            "command": "php",
+            "args": ["vendor/bin/dot", "mcp"]
+        }
+    }
+}

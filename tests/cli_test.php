@@ -481,6 +481,24 @@ return [
         ],
     ),
 
+    'mcp stdio: DOT_TOKEN de .env da acceso a las herramientas protegidas' => fn () => withProject(
+        function (string $dir): void {
+            $secret = (string) (Dot\Env::read("$dir/.env")['JWT_SECRET'] ?? '');
+            $token = new Dot\Auth\Jwt($secret)->issue('u1');
+            file_put_contents("$dir/.env", "DOT_TOKEN=$token\n", FILE_APPEND);
+            [$proc, $pipes] = spawn($dir, ['mcp']);
+            fwrite($pipes[0], '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' . "\n");
+            fclose($pipes[0]);
+            [$out, $err] = [(string) stream_get_contents($pipes[1]), (string) stream_get_contents($pipes[2])];
+            proc_close($proc);
+            $msg = json_decode(rtrim($out, "\n"), true, flags: JSON_THROW_ON_ERROR);
+            T::same('privada', dig($msg, 'result', 'tools', 0, 'name'), $out . $err);
+        },
+        ['endpoints/private.php' => endpoint(
+            "Endpoint::get('/private', fn () => ['ok' => true])->group('authenticated')->mcp('Privada', name: 'privada')",
+        )],
+    ),
+
     'serve: GET /health responde 200 en un puerto libre' => fn () => withProject(function (string $dir): void {
         $sock = stream_socket_server('tcp://127.0.0.1:0');
         $name = $sock === false ? '' : (string) stream_socket_get_name($sock, false);
