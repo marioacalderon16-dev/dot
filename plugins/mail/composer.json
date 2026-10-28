@@ -1,0 +1,15 @@
+{
+    "name": "dot/mail",
+    "description": "Plugin de correo para Dot: log, SMTP y Resend",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.5",
+        "dot/dot": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Dot\\Mail\\": "src/"
+        }
+    }
+}

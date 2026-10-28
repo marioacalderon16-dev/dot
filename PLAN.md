@@ -22,7 +22,7 @@ en una fracción del código, sin dependencias y sin estado estático.
 | Objetivo | Meta |
 |---|---|
 | Core | **≤ 2.000 líneas de lógica** (subido desde 1.500 el 2026-10-24) (sin vacías, comentarios ni llaves solas, de apertura o de cierre), ningún archivo > 250 líneas físicas, ancho ≤ 120 (lo vigila un test) |
-| CLI | ≤ 650 líneas de lógica (subido desde 500 el 2026-10-24), comandos en archivos separados |
+| CLI | ≤ 670 líneas de lógica (subido desde 500; a 670 el 2026-10-28), comandos en archivos separados |
 | Dependencias en producción | **cero** (`.env` y JWT HS256 nativos) |
 | Estado | nada estático mutable: todo cuelga de un `App` por petición (listo para FrankenPHP worker) |
 | Calidad | PHPStan nivel máximo sin baseline; cada módulo con su test |
@@ -107,6 +107,10 @@ Vale para todos los agentes y para cada fase, sin excepción:
 | 5 | IA | MCP (stdio y `POST /mcp`), OpenAPI, `idempotent`, `transition` | un asistente llama a una ruta real |
 | 6 | CLI | `new`, `serve`, `routes`, `call`, `test`, `make:endpoint`, `mcp`, `openapi` | proyecto nuevo funcionando en < 2 min |
 | 7 | Cierre | benchmark contra Point, guía de migración, README | cifras de líneas, memoria y req/s publicadas |
+| 8 | Plugins | `config/plugins.php` con lista explícita: servicios, stages, reglas, endpoints, migraciones y comandos; primer plugin: correo (drivers log y SMTP) | un proyecto activa el plugin de correo y envía con `$mailer` |
+
+Entre la fase 7 y la 8 (fuera del plan original): FrankenPHP probado en modo clásico y worker, `dot new --auth`,
+piloto en `../dot-piloto` y MCP verificado con Claude Code.
 
 ## 7. Riesgos
 

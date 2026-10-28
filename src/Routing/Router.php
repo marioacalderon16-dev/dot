@@ -9,19 +9,20 @@ use Dot\Fail;
 
 /**
  * Router de archivos: cada endpoints/*.php devuelve un Endpoint. La tabla compilada es
- * exportable (sin closures) y los archivos se cargan perezosamente al casar.
+ * exportable (sin closures ni rutas absolutas) y los archivos se cargan perezosamente al casar.
+ * Varios orígenes: '' es la app ("x.php") y cada plugin lleva su prefijo ("mail:send.php").
  *
  * @phpstan-type Route array{file: string, method: string, path: string, params: list<string>,
  *     roles: list<string>|null, group: string|null, guard: bool, tool: Tool|null}
  * @phpstan-import-type Tool from Endpoint
  * @phpstan-type Table array{
- *     v: int, routes: list<Route>, static: array<string, array<string, int>>, dynamic: array<string, string>,
- *     tools: array<string, int>,
+ *     v: int, origins: list<string>, routes: list<Route>, static: array<string, array<string, int>>,
+ *     dynamic: array<string, string>, tools: array<string, int>,
  * }
  */
 final class Router
 {
-    private const int VERSION = 5;
+    private const int VERSION = 6;
 
     /**
      * @param Table $table
@@ -30,7 +31,7 @@ final class Router
      * @param array<string, object> $scope variables visibles en cada archivo de endpoint (p. ej. $db)
      */
     public function __construct(
-        private readonly string $dir,
+        private readonly Sources $dirs,
         private readonly array $table,
         private readonly ?string $cacheFile = null,
         private array $loaded = [],
@@ -45,17 +46,30 @@ final class Router
     public static function fromDirectory(
         string $dir, ?string $cacheFile = null, bool $fresh = false, ?\Closure $prepare = null, array $scope = [],
     ): self {
-        $dir = rtrim($dir, '/');
+        return self::fromDirectories(['' => $dir], $cacheFile, $fresh, $prepare, $scope);
+    }
+
+    /**
+     * La caché se recompila si cambia la versión o la lista de orígenes.
+     *
+     * @param array<string, string> $dirs '' => endpoints de la app, nombre del plugin => los suyos
+     * @param (\Closure(Endpoint): Endpoint)|null $prepare
+     * @param array<string, object> $scope
+     */
+    public static function fromDirectories(
+        array $dirs, ?string $cacheFile = null, bool $fresh = false, ?\Closure $prepare = null, array $scope = [],
+    ): self {
+        $dirs = new Sources($dirs);
         /** @var Table|null $table */
         $table = $cacheFile !== null && !$fresh && is_file($cacheFile) ? require $cacheFile : null;
-        if ($table !== null && $table['v'] === self::VERSION) {
-            return new self($dir, $table, $cacheFile, prepare: $prepare, scope: $scope);
+        if ($table !== null && $table['v'] === self::VERSION && $table['origins'] === $dirs->origins()) {
+            return new self($dirs, $table, $cacheFile, prepare: $prepare, scope: $scope);
         }
-        [$table, $loaded] = self::build($dir, $prepare, $scope);
+        [$table, $loaded] = self::build($dirs, $prepare, $scope);
         if ($cacheFile !== null) {
             self::writeCache($table, $cacheFile);
         }
-        return new self($dir, $table, $cacheFile, $loaded, $prepare, $scope);
+        return new self($dirs, $table, $cacheFile, $loaded, $prepare, $scope);
     }
 
     /** @return string|null la primera ruta con roles (no pública) (p. ej. "POST /x"), según la tabla compilada */
@@ -128,35 +142,34 @@ final class Router
 
     public function endpoint(int $idx): Endpoint
     {
-        $file = $this->table['routes'][$idx]['file'];
-        if (!isset($this->loaded[$idx]) && !is_file("$this->dir/$file")) {
+        [$path, $label] = $this->dirs->locate($this->table['routes'][$idx]['file']);
+        if (!isset($this->loaded[$idx]) && !is_file($path)) {
             $cache = $this->cacheFile ?? 'la caché';
-            $missing = basename($this->dir) . "/$file";
-            throw new \LogicException("caché de rutas obsoleta (falta $missing): borra $cache");
+            throw new \LogicException("caché de rutas obsoleta (falta $label): borra $cache");
         }
-        return $this->loaded[$idx] ??= self::load($this->dir, $file, $this->prepare, $this->scope);
+        return $this->loaded[$idx] ??= self::load($path, $label, $this->prepare, $this->scope);
     }
 
     /**
      * @param (\Closure(Endpoint): Endpoint)|null $prepare
      * @param array<string, object> $scope
      */
-    private static function load(string $dir, string $file, ?\Closure $prepare, array $scope): Endpoint
+    private static function load(string $path, string $label, ?\Closure $prepare, array $scope): Endpoint
     {
         $endpoint = (static function (string $__f, array $__s): mixed {
             extract($__s, EXTR_SKIP);
             return require $__f;
-        })("$dir/$file", $scope);
+        })($path, $scope);
         if (!$endpoint instanceof Endpoint) {
             throw new \LogicException(sprintf(
-                "%s/%s devolvió %s: ¿falta return? debe ser `return Endpoint::get('/ruta', fn (\$input) => …);`",
-                basename($dir), $file, get_debug_type($endpoint),
+                "%s devolvió %s: ¿falta return? debe ser `return Endpoint::get('/ruta', fn (\$input) => …);`",
+                $label, get_debug_type($endpoint),
             ));
         }
         try {
             return $prepare === null ? $endpoint : $prepare($endpoint);
         } catch (\LogicException $e) {
-            $where = sprintf('%s/%s: %s %s', basename($dir), $file, strtoupper($endpoint->method), $endpoint->path);
+            $where = sprintf('%s: %s %s', $label, strtoupper($endpoint->method), $endpoint->path);
             throw new \LogicException("$where: {$e->getMessage()}", previous: $e);
         }
     }
@@ -166,14 +179,15 @@ final class Router
      * @param array<string, object> $scope
      * @return array{Table, array<int, Endpoint>}
      */
-    private static function build(string $dir, ?\Closure $prepare, array $scope): array
+    private static function build(Sources $dirs, ?\Closure $prepare, array $scope): array
     {
         $routes = $static = $dynamic = $seen = $loaded = $tools = [];
-        foreach (self::scan($dir) as $file) {
-            $endpoint = self::load($dir, $file, $prepare, $scope);
+        foreach ($dirs->files() as $file) {
+            [$abs, $label] = $dirs->locate($file);
+            $endpoint = self::load($abs, $label, $prepare, $scope);
             [$method, $path] = [strtoupper($endpoint->method), self::normalize($endpoint->path)];
             $params = $endpoint->params();
-            $where = basename($dir) . "/$file: $method $path";
+            $where = "$label: $method $path";
             $stray = strpbrk(preg_replace(Endpoint::PARAM, '', $path) ?? '', '{}') !== false;
             if ($stray || count($params) !== count(array_unique($params))) {
                 throw new \LogicException("Placeholders inválidos o repetidos en $where");
@@ -206,22 +220,8 @@ final class Router
             $alternatives = array_map(fn (int $idx) => self::pattern($routes[$idx]['path']) . "(*MARK:$idx)", $indexes);
             $regexes[$method] = '~^(?|' . implode('|', $alternatives) . ')$~';
         }
-        $table = ['v' => self::VERSION, 'routes' => $routes, 'static' => $static, 'dynamic' => $regexes];
-        return [[...$table, 'tools' => $tools], $loaded];
-    }
-
-    /** @return list<string> rutas relativas a $dir, sin los archivos que empiezan por _ */
-    private static function scan(string $dir): array
-    {
-        if (!is_dir($dir)) {
-            return [];
-        }
-        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
-        $php = new \RegexIterator($it, '~/(?!_)[^/]+\.php$~', flags: \RegexIterator::USE_KEY);
-        $paths = array_keys(iterator_to_array($php));
-        $files = array_map(fn (string $f) => substr($f, strlen($dir) + 1), $paths);
-        sort($files);
-        return $files;
+        $table = ['v' => self::VERSION, 'origins' => $dirs->origins(), 'routes' => $routes, 'static' => $static];
+        return [[...$table, 'dynamic' => $regexes, 'tools' => $tools], $loaded];
     }
 
     private static function normalize(string $path): string

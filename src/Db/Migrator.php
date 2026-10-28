@@ -4,10 +4,21 @@ declare(strict_types=1);
 
 namespace Dot\Db;
 
-/** Aplica database/migrations/NNN_nombre.sql en orden, cada una en su transacción, y las anota en dot_migrations. */
+/**
+ * Aplica database/migrations/NNN_nombre.sql en orden, cada una en su transacción, y las anota en dot_migrations.
+ * Primero las de los plugins, en su orden y anotadas con prefijo ("mail:001_x.sql"); luego las de la app.
+ */
 final readonly class Migrator
 {
-    public function __construct(private Db $db, private string $dir) {}
+    /** @var array<string, string> origen => directorio, con la app ('') al final */
+    private array $dirs;
+
+    /** @param string|array<string, string> $dirs el de la app, o '' => app y nombre del plugin => el suyo */
+    public function __construct(private Db $db, string|array $dirs)
+    {
+        $dirs = is_string($dirs) ? ['' => $dirs] : $dirs;
+        $this->dirs = [...array_diff_key($dirs, ['' => 0]), ...array_intersect_key($dirs, ['' => 0])];
+    }
 
     /** @return list<string> archivos aún sin aplicar, en orden */
     public function pending(): array
@@ -15,13 +26,17 @@ final readonly class Migrator
         $table = 'dot_migrations (name VARCHAR(255) PRIMARY KEY, ran_at VARCHAR(32) NOT NULL)';
         $this->db->exec("CREATE TABLE IF NOT EXISTS $table");
         $done = array_column($this->db->raw('SELECT name FROM dot_migrations'), 'name');
-        $files = array_map(basename(...), glob("$this->dir/*.sql") ?: []);
-        sort($files, SORT_NATURAL);
-        foreach ($files as $f) {
-            $valid = preg_match('~^\d+_\w+\.sql$~', $f) === 1;
-            $valid || throw new \LogicException("migración $f: el nombre debe ser NNN_nombre.sql");
+        $all = [];
+        foreach ($this->dirs as $origin => $dir) {
+            $files = array_map(basename(...), glob("$dir/*.sql") ?: []);
+            sort($files, SORT_NATURAL);
+            foreach ($files as $f) {
+                $valid = preg_match('~^\d+_\w+\.sql$~', $f) === 1;
+                $valid || throw new \LogicException("migración $f: el nombre debe ser NNN_nombre.sql");
+                $all[] = $origin === '' ? $f : "$origin:$f";
+            }
         }
-        return array_values(array_filter($files, fn (string $f) => !in_array($f, $done, true)));
+        return array_values(array_filter($all, fn (string $f) => !in_array($f, $done, true)));
     }
 
     /**
@@ -45,7 +60,8 @@ final readonly class Migrator
     {
         $ran = [];
         foreach ($this->pending() as $file) {
-            $sql = file_get_contents("$this->dir/$file");
+            [$origin, $name] = str_contains($file, ':') ? explode(':', $file, 2) : ['', $file];
+            $sql = file_get_contents("{$this->dirs[$origin]}/$name");
             if ($sql === false) {
                 throw new \RuntimeException("No se pudo leer la migración $file");
             }

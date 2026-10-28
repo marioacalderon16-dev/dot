@@ -16,6 +16,16 @@ final readonly class Env
     /** @param array<string, string> $vars */
     public function __construct(private array $vars = []) {}
 
+    /** @return array<string, string> var_dump/print_r sin los valores de claves con PASS, SECRET, KEY, TOKEN o _URL */
+    public function __debugInfo(): array
+    {
+        $out = [];
+        foreach ($this->vars as $k => $v) {
+            $out[$k] = preg_match('~PASS|SECRET|KEY|TOKEN|_URL~i', $k) === 1 ? '***' : $v;
+        }
+        return $out;
+    }
+
     public function get(string $key, ?string $default = null): ?string { return $this->vars[$key] ?? $default; }
 
     public function require(string $key): string

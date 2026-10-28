@@ -519,4 +519,52 @@ return [
             proc_close($proc);
         }
     }, ['vendor/autoload.php' => "<?php return require " . var_export($autoload, true) . ";\n"]),
+
+    'plugins: sus comandos salen en la ayuda y se ejecutan; un choque falla con los dos orígenes' => fn () => withProject(
+        function (string $dir): void {
+            [$code, $out] = dot($dir, ['--help']);
+            T::true($code === 0 && str_contains($out, 'fake:hello') && str_contains($out, 'Saluda desde un plugin'), $out);
+            T::same([0, "hola desde el plugin\n"], array_slice(dot($dir, ['fake:hello']), 0, 2));
+            [, $out] = dot(sys_get_temp_dir(), ['--help']);
+            T::true(!str_contains($out, 'fake:hello'), 'fuera del proyecto no hay plugins');
+            $plugins = "<?php\nreturn [new Dot\\Tests\\Fixture\\FakePlugin('p', commands: "
+                . "[new Dot\\Tests\\Fixture\\HelloCommand('routes')])];\n";
+            file_put_contents("$dir/config/plugins.php", $plugins);
+            [$code, $out, $err] = dot($dir, ['--help']);
+            T::same([1, "Error en los plugins: comando «routes»: núcleo y p\n"], [$code, $err]);
+            T::true(str_contains($out, 'routes'), 'lista los integrados');
+            T::same([1, '', "Error: comando «routes»: núcleo y p\n"], dot($dir, ['routes']));
+        },
+        ['config/plugins.php' => "<?php\nreturn [new Dot\\Tests\\Fixture\\FakePlugin('p', commands: "
+            . "[new Dot\\Tests\\Fixture\\HelloCommand()])];\n"],
+    ),
+
+    'plugins: migrate aplica las del plugin con prefijo' => fn () => withProject(
+        function (string $dir): void {
+            [$code, $out, $err] = dot($dir, ['migrate']);
+            T::same(0, $code, $err);
+            T::true(str_contains($out, 'p:001_p.sql'), $out);
+        },
+        ['config/plugins.php' => "<?php\nreturn [new Dot\\Tests\\Fixture\\FakePlugin('p', migrations: __DIR__ . '/../pm')];\n",
+            'pm/001_p.sql' => 'CREATE TABLE p_t (id INTEGER);'],
+    ),
+
+    'plugins: con plugins.php roto, --help lista los integrados y muestra el error; el resto falla' => fn () => withProject(
+        function (string $dir): void {
+            [$code, $out, $err] = dot($dir, ['--help']);
+            T::true($code === 1 && str_contains($out, 'routes') && str_contains($out, 'migrate'), $out);
+            T::true(str_starts_with($err, 'Error en los plugins: ') && str_contains($err, 'lista de plugins'), $err);
+            [$code, , $err] = dot($dir, ['routes']);
+            T::true($code === 1 && str_starts_with($err, 'Error: ') && str_contains($err, 'lista de plugins'), $err);
+        },
+        ['config/plugins.php' => "<?php\nreturn 'nada';\n"],
+    ),
+
+    'plugins: config/plugins.php se carga una vez por proceso de CLI' => fn () => withProject(
+        function (string $dir): void {
+            T::same(0, dot($dir, ['routes'])[0]);
+            T::same('x', file_get_contents("$dir/config/loads"));
+        },
+        ['config/plugins.php' => "<?php\nfile_put_contents(__DIR__ . '/loads', 'x', FILE_APPEND);\nreturn [];\n"],
+    ),
 ];

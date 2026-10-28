@@ -121,6 +121,72 @@ Un fallo en cualquier paso corta la cadena con una respuesta de error.
 
 Se ejecutan con `vendor/bin/dot <comando>`.
 
+## Plugins
+
+Un plugin es un paquete Composer con una clase que extiende `Dot\Plugin`. Se activa en `config/plugins.php`, que
+devuelve la lista en orden y no debe hacer nada más (se carga una vez por arranque y por proceso de CLI); si no
+existe, no hay plugins:
+
+```php
+<?php // config/plugins.php
+return [new Dot\Mail\MailPlugin()];
+```
+
+| Método | Qué aporta |
+|---|---|
+| `name()` | nombre estable `~^[a-z][a-z0-9-]{0,31}$~` (`app` y `core` reservados) |
+| `services($env, $services, $root)` | servicios nuevos; ve los del núcleo, los de plugins anteriores y los inyectados |
+| `stages($services)` | stages tras auth y antes de Idempotency, en el orden de la lista |
+| `rules()` | reglas de validación |
+| `endpoints()` | directorio de endpoints: protected por defecto, como los de la app |
+| `migrations()` | directorio de migraciones, anotadas como `mail:001_x.sql` y aplicadas antes de las de la app |
+| `commands()` | comandos de la CLI (`Dot\Cli\Command`), listados en `dot --help` |
+
+Un nombre repetido (servicio, regla, ruta o comando) falla al arrancar nombrando los dos orígenes. Los servicios
+inyectados en `Kernel::boot(services: …)` ganan a los de los plugins (útil en tests: un plugin no debería crear el
+suyo si ya viene), y los tests pueden pasar la lista con `Kernel::boot(…, plugins: [...])`. Si `plugins.php` está
+roto, `dot --help` lista los comandos integrados y muestra el error; los demás comandos fallan.
+
+Escribir uno:
+
+```php
+final class AuditPlugin extends Dot\Plugin
+{
+    public function name(): string { return 'audit'; }
+
+    public function services(Dot\Env $env, array $services, string $root): array
+    {
+        return isset($services['audit']) ? [] : ['audit' => new Audit($services['db'])];
+    }
+
+    /** Stage: fn (Request $r, Endpoint $e, Closure $next): Response */
+    public function stages(array $services): array
+    {
+        return [fn (Request $r, Endpoint $e, Closure $next): Response => $next($r)->withHeader('x-audit', '1')];
+    }
+
+    public function endpoints(): ?string { return __DIR__ . '/../endpoints'; }
+    public function migrations(): ?string { return __DIR__ . '/../migrations'; }
+    public function commands(): array { return [new AuditPurge()]; } // implements Dot\Cli\Command
+}
+
+final readonly class AuditPurge implements Dot\Cli\Command
+{
+    public function summary(): string { return 'audit:purge [--days=30]  Borra auditoría antigua'; }
+    public function run(Args $args, Io $io, Project $project): int { /* … */ return 0; }
+}
+```
+
+- Un endpoint del plugin ve las mismas variables que los de la app: todos los servicios (`$db`, `$env`, los suyos…).
+- Servicios y stages sin estado por petición: en modo worker se crean una vez y atienden muchas peticiones.
+- Sus tablas llevan el prefijo del plugin (`audit_*`, `mail_*`) y no dependen de las tablas de la app.
+- El nombre es estable: renombrarlo vuelve a aplicar sus migraciones (se anotan como `audit:001_x.sql`).
+- Al desplegar, ejecuta `vendor/bin/dot cache` (o no versiones `var/cache`): si un plugin cambia de versión sin
+  cambiar la lista, la caché de rutas no se entera (solo se recompila sola si cambia la lista de orígenes).
+
+El primero es [`plugins/mail`](plugins/mail/README.md) (correo por log, SMTP o Resend). Sus tests se ejecutan
+con los del framework (`composer test` incluye `plugins/*/tests`).
+
 ## Seguridad por defecto
 
 - Una ruta sin `->group()` es `protected`: exige un JWT válido. Lo público se declara con `->group('public')`.

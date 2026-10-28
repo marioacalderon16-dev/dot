@@ -7,7 +7,7 @@ namespace Dot\Cli;
 /** Despacha `dot <comando> [args]`: ayuda, sugerencias ante erratas y errores sin traza (salvo -v). */
 final readonly class Console
 {
-    /** @param array<string, Command> $commands nombre => comando */
+    /** @param array<string, Command> $commands nombre => comando; run() añade los de los plugins del proyecto */
     public function __construct(private array $commands) {}
 
     public static function default(): self
@@ -25,31 +25,37 @@ final readonly class Console
     public function run(array $argv, Io $io, ?string $cwd = null): int
     {
         $name = array_shift($argv);
-        if ($name === null || $name === '--help' || $name === '-h') {
-            $io->line('Uso: dot <comando> [argumentos] [--help]');
-            foreach ($this->commands as $n => $c) {
-                $io->line(sprintf('  %-15s %s', $n, self::usage($c)[2]));
-            }
-            return 0;
-        }
-        $command = $this->commands[$name] ?? null;
-        if ($command === null) {
-            return $this->unknown($io, 'Comando desconocido', $name, array_keys($this->commands));
-        }
         $args = Args::parse($argv);
-        [, $usage, $what, $known] = self::usage($command);
-        if ($args->flag('help')) {
-            $io->line("Uso: dot $usage\n$what");
-            return 0;
-        }
-        foreach (array_keys($args->options) as $opt) {
-            if (!in_array($opt, [...$known, 'v'], true)) {
-                $flags = array_map(fn (string $k) => "--$k", $known);
-                return $this->unknown($io, 'Opción desconocida', "--$opt", $flags);
-            }
+        $project = Project::locate($cwd ?? (getcwd() ?: '.'));
+        try {
+            $all = $project->plugins()->commands(Command::class, $this->commands, fn ($c) => self::usage($c)[0]);
+        } catch (\Throwable $broken) {
+            $all = $this->commands;
         }
         try {
-            return $command->run($args, $io, Project::locate($cwd ?? (getcwd() ?: '.')));
+            if ($name === null || $name === '--help' || $name === '-h') {
+                $io->line('Uso: dot <comando> [argumentos] [--help]');
+                foreach ($all as $n => $c) {
+                    $io->line(sprintf('  %-15s %s', $n, self::usage($c)[2]));
+                }
+                isset($broken) && $io->err("Error en los plugins: {$broken->getMessage()}");
+                return isset($broken) ? 1 : 0;
+            }
+            isset($broken) && throw $broken;
+            $command = $all[$name] ?? null;
+            if ($command === null) {
+                return $this->unknown($io, 'Comando desconocido', $name, array_keys($all));
+            }
+            [, $usage, $what, $known] = self::usage($command);
+            if ($args->flag('help')) {
+                $io->line("Uso: dot $usage\n$what");
+                return 0;
+            }
+            $bad = array_find(array_keys($args->options), fn ($o) => !in_array($o, [...$known, 'v'], true));
+            if ($bad !== null) {
+                return $this->unknown($io, 'Opción desconocida', "--$bad", array_map(fn (string $k) => "--$k", $known));
+            }
+            return $command->run($args, $io, $project);
         } catch (\Throwable $e) {
             $io->err('Error: ' . $e->getMessage());
             $args->flag('v') && $io->err($e::class . " en {$e->getFile()}:{$e->getLine()}\n{$e->getTraceAsString()}");

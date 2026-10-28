@@ -8,6 +8,7 @@ use Dot\Db\Db;
 use Dot\Db\Migrator;
 use Dot\Env;
 use Dot\Kernel;
+use Dot\Plugins;
 use Dot\Routing\Router;
 
 /**
@@ -15,12 +16,15 @@ use Dot\Routing\Router;
  *
  * @phpstan-import-type Route from Router
  */
-final readonly class Project
+final class Project
 {
     private const string MISSING = 'No es un proyecto Dot (falta composer.json + endpoints/); usa dot new';
 
     /** @param bool $found false si no se encontró un proyecto Dot (solo vale para `dot new`) */
-    public function __construct(public string $root, public bool $found = true) {}
+    /** config/plugins.php, cargado una sola vez por proceso */
+    private ?Plugins $plugins = null;
+
+    public function __construct(public readonly string $root, public readonly bool $found = true) {}
 
     /** la raíz es el primer directorio hacia arriba con composer.json y endpoints/; si no hay, el propio $cwd */
     public static function locate(string $cwd): self
@@ -51,15 +55,23 @@ final readonly class Project
     public function kernel(array $services = [], bool $fresh = false, bool $cache = true): Kernel
     {
         $this->found || throw new \RuntimeException(self::MISSING);
-        return Kernel::boot($this->root, $this->debug(), ['env' => $this->env(), ...$services], $fresh ?: null, $cache);
+        $services = ['env' => $this->env(), ...$services];
+        return Kernel::boot($this->root, $this->debug(), $services, $fresh ?: null, $cache, $this->plugins()->list);
     }
 
     /** @return list<Route> tabla de rutas compilada en fresco, sin tocar la caché */
     public function routes(): array { return $this->kernel(fresh: true, cache: false)->router()->routes(); }
 
+    /** los de config/plugins.php; fuera de un proyecto, ninguno */
+    public function plugins(): Plugins
+    {
+        return $this->plugins ??= Plugins::load($this->found ? "$this->root/config/plugins.php" : null);
+    }
+
+    /** migraciones de la app y de los plugins */
     public function migrator(?Db $db = null): Migrator
     {
-        return new Migrator($db ?? $this->db(), $this->path('database/migrations'));
+        return $this->plugins()->migrator($db ?? $this->db(), "$this->root/database/migrations");
     }
 
     /** @return array<string, string> cabecera Authorization si hay token */

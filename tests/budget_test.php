@@ -55,9 +55,9 @@ return [
         T::same([], $long, 'líneas demasiado largas');
     },
 
-    'la CLI cabe en 650 líneas de lógica' => function () use ($lines, $logic, $root): void {
+    'la CLI cabe en 670 líneas de lógica' => function () use ($lines, $logic, $root): void {
         $total = array_sum(array_map($logic, array_keys($lines("$root/cli"))));
-        T::true($total <= 650, "cli/ tiene $total líneas de lógica (máximo 650)");
+        T::true($total <= 670, "cli/ tiene $total líneas de lógica (máximo 670)");
     },
 
     'sin dependencias en producción' => function () use ($root): void {

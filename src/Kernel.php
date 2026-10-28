@@ -42,15 +42,19 @@ final readonly class Kernel
 
     /**
      * Crea `env` ("$root/.env" + entorno real, que gana), `db` (DATABASE_URL), `jwt` (JWT_SECRET) y los grupos
-     * (config/groups.php); los $services inyectados ganan. Con alguna ruta ->mcp(), sirve POST /mcp.
+     * (config/groups.php); luego los de los plugins, y los $services inyectados ganan a todos. Con alguna ruta
+     * ->mcp(), sirve POST /mcp.
      *
      * @param array<string, object> $services
+     * @param list<Plugin>|null $plugins null carga config/plugins.php
      * @param bool|null $freshRoutes reconstruye la caché de rutas; por defecto, solo en debug
      * @param bool $cache false compila en memoria sin leer ni escribir var/cache/routes.php
      */
     public static function boot(
         string $root, bool $debug = false, array $services = [], ?bool $freshRoutes = null, bool $cache = true,
+        ?array $plugins = null,
     ): self {
+        $plugins = $plugins === null ? Plugins::load("$root/config/plugins.php") : new Plugins($plugins);
         $env = $services['env'] ?? null;
         $env = $env instanceof Env ? $env : new Env([...Env::read("$root/.env"), ...getenv()]);
         $db = $services['db'] ?? null;
@@ -61,13 +65,16 @@ final readonly class Kernel
         $secret = ($env->get('JWT_SECRET') ?? '') !== '';
         $jwt = $jwt instanceof Jwt ? $jwt : ($secret ? Jwt::fromEnv($env, $debug) : null);
         $base = ['env' => $env, 'db' => $db, 'clientIp' => ClientIp::fromEnv($env)];
-        $services = [...$base, ...($jwt === null ? [] : ['jwt' => $jwt]), ...$services];
+        $core = [...$base, ...($jwt === null ? [] : ['jwt' => $jwt])];
+        $services = [...$core, ...$plugins->services($env, $core, $services, $root), ...$services];
         $dbRules = new DbRules($db);
-        $rules = [...$dbRules->rules(), ...self::rules("$root/config/rules.php", $dbRules->rules())];
+        $app = self::rules("$root/config/rules.php", $dbRules->rules());
+        $rules = Plugins::merge('regla', ['núcleo' => $dbRules->rules(), 'app' => $app, ...$plugins->rules()]);
         $validator = new Validator($rules, DbRules::ARITY, $dbRules->compile());
         $compile = fn (Endpoint $e): Endpoint => $groups->apply($e->compile($validator, array_keys($services)));
         $file = $cache ? "$root/var/cache/routes.php" : null;
-        $router = Router::fromDirectory("$root/endpoints", $file, $freshRoutes ?? $debug, $compile, $services);
+        $dirs = $plugins->dirs("$root/endpoints", 'endpoints');
+        $router = Router::fromDirectories($dirs, $file, $freshRoutes ?? $debug, $compile, $services);
         if ($jwt === null && ($route = $router->firstAuthenticated()) !== null) {
             throw new \LogicException("$route requiere JWT_SECRET (o ->group('public'))");
         }
@@ -80,7 +87,7 @@ final readonly class Kernel
         $mcp = $router->tools() === [] ? null : new Server($router, $auth, $key, $origins, $name);
         $warn = 'Dot\\Mcp: define APP_KEY para que la auditoría lleve el HMAC de los argumentos (ahora args=-)';
         $mcp !== null && $key === '' && error_log($warn);
-        $stages = [...array_filter([$auth]), new Idempotency($db)];
+        $stages = [...array_filter([$auth]), ...$plugins->stages($services), new Idempotency($db)];
         return new self($router, $validator, $debug, $stages, $services, $mcp, Cors::fromEnv($env));
     }
 

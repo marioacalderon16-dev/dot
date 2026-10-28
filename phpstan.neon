@@ -4,3 +4,5 @@ parameters:
         - src
         - tests
         - cli
+        - plugins/mail/src
+        - plugins/mail/tests
