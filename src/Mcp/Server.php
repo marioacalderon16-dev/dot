@@ -117,6 +117,7 @@ final readonly class Server
         $res = $inner === null
             ? Fail::invalid(array_fill_keys($missing, ['Este parámetro de la ruta es obligatorio']))->toResponse()
             : $k->handle($inner);
+        $res->runAfter(); // la respuesta MCP es otra: las tareas de la herramienta van antes de contestar
         $ms = (hrtime(true) - $start) / 1e6;
         error_log(sprintf('dot.mcp tool=%s status=%d ms=%.1f args=%s', $name, $res->status, $ms, $this->hmac($args)));
         $data = json_decode($res->body, true);

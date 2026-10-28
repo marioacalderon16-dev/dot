@@ -54,6 +54,11 @@ final readonly class Login
         } catch (\Throwable $e) {
             error_log("dot.auth rehash falló para {$account['id']}: {$e->getMessage()}");
         }
+        // solo quien sabe la contraseña llega aquí: el 403 no revela nada a quien no la sabe
+        if (!$account['verified'] && Users::requireVerified($this->env)) {
+            $audit->log('login.unverified', $r, $account['id']);
+            throw new Fail(403, 'email_not_verified', 'Confirma tu email antes de entrar: revisa tu correo');
+        }
         $audit->log('login.ok', $r, $account['id']);
         $tokens = new Tokens($this->jwt, $this->env)->issue($account['id'], $account['roles'], $account['tv']);
         return [...$tokens, 'user' => $users->find($account['id'])];

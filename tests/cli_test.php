@@ -158,6 +158,9 @@ return [
             $env = (string) file_get_contents("$dir/.env");
             T::true(str_contains($env, 'TRUST_PROXY_HOPS=0') && str_contains($env, 'APP_DEBUG=0'), $env);
             T::same(1, preg_match('~^JWT_SECRET=[\w-]{43}$~m', $env), $env);
+            $composer = json_decode((string) file_get_contents("$dir/composer.json"), true);
+            T::same('*@dev', dig($composer, 'require', 'dot/mail'));
+            T::same(dirname(__DIR__) . '/plugins/mail', dig($composer, 'repositories', '1', 'url'));
         } finally {
             exec('rm -rf ' . escapeshellarg($dir));
         }

@@ -120,7 +120,7 @@ final readonly class Kernel
             $db = $this->services['db'] ?? null;
             $db instanceof Db && $db->reset();
         }
-        return $request->method === 'HEAD' ? new Response($response->status, $response->headers) : $response;
+        return $request->method === 'HEAD' ? $response->withoutBody() : $response;
     }
 
     /** @return \Closure(Request): Response las capas alrededor del handler, nuevas en cada petición */

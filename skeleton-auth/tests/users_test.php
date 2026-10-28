@@ -123,7 +123,7 @@ return [
         try {
             $db = Db::fromUrl("sqlite:$file");
             new Migrator($db, dirname(__DIR__) . '/database/migrations')->run();
-            $id = (new Users($db))->create('root@example.com', 'Root', 'secreto-largo-1', ['user', 'admin']);
+            $id = (new Users($db))->create('root@example.com', 'Root', 'secreto-largo-1', ['user', 'admin'], true);
             $run = function (string ...$args) use ($file, $secret): array {
                 $cmd = [PHP_BINARY, dirname(__DIR__) . '/bin/admin.php', ...array_values($args)];
                 $env = [...getenv(), 'DATABASE_URL' => "sqlite:$file", 'JWT_SECRET' => $secret];
@@ -138,7 +138,9 @@ return [
             T::same(2, $run('root@example.com', '--token', '--days=91')[0]);
             [$code, $token, $err] = $run('root@example.com', '--token', '--days=7');
             T::same(0, $code, $err);
-            $services = ['env' => new Dot\Env(['JWT_SECRET' => $secret]), 'db' => $db];
+            $vars = ['JWT_SECRET' => $secret, 'AUTH_VERIFY_URL' => 'https://x.test/#t={token}'];
+            $vars += ['AUTH_RESET_URL' => $vars['AUTH_VERIFY_URL'], 'AUTH_EMAIL_URL' => $vars['AUTH_VERIFY_URL']];
+            $services = ['env' => new Dot\Env($vars), 'db' => $db, 'mailer' => authApp()[2]];
             $app = Dot\Kernel::boot(dirname(__DIR__), services: $services, freshRoutes: true, cache: false);
             T::same(200, call($app, 'GET', '/users', token: $token)->status);
             T::same(204, call($app, 'POST', "/users/$id/revoke", token: $token)->status);

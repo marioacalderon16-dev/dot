@@ -41,6 +41,7 @@ final readonly class Call implements Command
         } elseif ($response->body !== '') {
             $io->line($response->body);
         }
+        $response->runAfter();
         return $response->status < 400 ? 0 : 1;
     }
 

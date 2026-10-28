@@ -10,8 +10,10 @@ $user = ['email' => 'ana@example.com', 'name' => 'Ana', 'password' => 'secreto-l
 $login = fn (string $password, string $email = 'ana@example.com') => ['email' => $email, 'password' => $password];
 
 return [
-    'register da 201 con user y token; repetido con otras mayúsculas, 409' => function () use ($user): void {
-        [$app] = authApp();
+    'con AUTH_REQUIRE_VERIFIED=0: 201 con user y token; repetido con otras mayúsculas, 409' => function () use (
+        $user,
+    ): void {
+        [$app] = authApp(['AUTH_REQUIRE_VERIFIED' => '0']);
         $r = call($app, 'POST', '/auth/register', $user);
         T::same(201, $r->status, $r->body);
         T::same(['ana@example.com', 'Bearer'], [data($r, 'user', 'email'), data($r, 'token_type')]);
@@ -34,17 +36,17 @@ return [
     },
     'registro limitado por IP (AUTH_MAX_REGISTER) antes de calcular el hash' => function () use ($user): void {
         [$app, $db] = authApp(['AUTH_MAX_REGISTER' => '2']);
-        T::same(201, call($app, 'POST', '/auth/register', [...$user, 'email' => 'a1@example.com'])->status);
-        T::same(201, call($app, 'POST', '/auth/register', [...$user, 'email' => 'a2@example.com'])->status);
+        T::same(202, call($app, 'POST', '/auth/register', [...$user, 'email' => 'a1@example.com'])->status);
+        T::same(202, call($app, 'POST', '/auth/register', [...$user, 'email' => 'a2@example.com'])->status);
         $r = call($app, 'POST', '/auth/register', [...$user, 'email' => 'a3@example.com']);
         T::true($r->status === 429 && (int) $r->header('retry-after') >= 1, $r->body);
         T::same(2, $db->table('users')->count());
         $other = call($app, 'POST', '/auth/register', [...$user, 'email' => 'a3@example.com'], ip: '10.0.0.9');
-        T::same(201, $other->status);
+        T::same(202, $other->status);
     },
     'login correcto: token Bearer, expires_in y el user sin hash' => function () use ($user, $login): void {
         [$app] = authApp();
-        call($app, 'POST', '/auth/register', $user);
+        register($app, $user['email']);
         $r = call($app, 'POST', '/auth/login', $login('secreto-largo-1', 'Ana@example.com'));
         T::same(200, $r->status, $r->body);
         $got = [data($r, 'token_type'), data($r, 'expires_in'), data($r, 'user', 'roles')];
@@ -53,7 +55,7 @@ return [
     },
     '401 idéntico con email inexistente y con contraseña mala' => function () use ($user, $login): void {
         [$app] = authApp();
-        call($app, 'POST', '/auth/register', $user);
+        register($app, $user['email']);
         $bad = call($app, 'POST', '/auth/login', $login('otra-cosa-mala'));
         $none = call($app, 'POST', '/auth/login', $login('otra-cosa-mala', 'nadie@example.com'));
         T::same([401, 'invalid_credentials'], [$bad->status, data($bad, 'error', 'code')]);
@@ -61,7 +63,7 @@ return [
     },
     'al límite: 2 fallos + acierto pasa; tras 3 fallos, 429 aunque acierte' => function () use ($user, $login): void {
         [$app, $db] = authApp();
-        call($app, 'POST', '/auth/register', $user);
+        register($app, $user['email']);
         $status = fn (string $pw) => call($app, 'POST', '/auth/login', $login($pw))->status;
         T::same([401, 401, 200], [$status('mala'), $status('mala'), $status('secreto-largo-1')]);
         T::same([401, 401, 401, 429, 429], [$status('mala'), $status('mala'), $status('mala'), $status('mala'),
@@ -72,7 +74,7 @@ return [
     },
     'e: saturado desde otras IPs no bloquea a la víctima desde una IP limpia' => function () use ($user, $login): void {
         [$app] = authApp(['AUTH_MAX_EMAIL' => '3']);
-        call($app, 'POST', '/auth/register', $user);
+        register($app, $user['email']);
         foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $ip) {
             T::same(401, call($app, 'POST', '/auth/login', $login('mala'), ip: $ip)->status);
         }
@@ -92,7 +94,7 @@ return [
     'auditoría: una línea por evento, sin email en claro ni contraseña' => function () use ($user, $login): void {
         [$app] = authApp();
         $log = logged(function () use ($app, $user, $login): void {
-            call($app, 'POST', '/auth/register', $user);
+            register($app, $user['email']);
             call($app, 'POST', '/auth/login', $login('contraseña-mala'));
             call($app, 'POST', '/auth/login', $login('secreto-largo-1'));
         });

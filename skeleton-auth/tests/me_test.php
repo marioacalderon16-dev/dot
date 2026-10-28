@@ -38,14 +38,41 @@ return [
         T::same(401, call($app, 'GET', '/me', token: $old)->status);
         T::same(200, call($app, 'GET', '/me', token: text(data($r, 'token')))->status);
         T::true(token($app, 'ana@example.com', 'nueva-clave-larga') !== '');
+        $last = array_last(mailbox()->sent());
+        T::same(['ana@example.com', 'Tu contraseña ha cambiado'], [$last?->to, $last?->subject]);
     },
-    'cambiar el email exige current_password, cierra sesiones y devuelve token' => function () use ($current): void {
-        [$app] = authApp();
+    'cambiar el email: queda pendiente, el actual sigue valiendo y el enlace al nuevo lo aplica' => function () use (
+        $current,
+    ): void {
+        [$app, , $mail] = authApp();
         [, $old] = register($app, 'ana@example.com');
         $r = call($app, 'PATCH', '/me', ['email' => 'Ana.Nueva@example.com', ...$current], $old);
-        T::same([200, 'ana.nueva@example.com'], [$r->status, data($r, 'user', 'email')], $r->body);
-        T::same(401, call($app, 'GET', '/me', token: $old)->status);
-        T::same(200, call($app, 'GET', '/me', token: text(data($r, 'token')))->status);
-        T::true(token($app, 'ana.nueva@example.com') !== '');
+        $got = [$r->status, data($r, 'user', 'email'), data($r, 'user', 'pending_email'), data($r, 'token')];
+        T::same([200, 'ana@example.com', 'ana.nueva@example.com', null], $got, $r->body);
+        $sent = array_map(fn ($m) => [$m->to, $m->subject], array_slice($mail->sent(), -2));
+        T::same([['ana.nueva@example.com', 'Confirma tu nuevo email'],
+            ['ana@example.com', 'Se pidió cambiar el email de tu cuenta']], $sent);
+        T::true(str_contains($mail->sent()[1]->text, 'https://front.test/email?x=1#token='));
+        T::same(200, call($app, 'GET', '/me', token: $old)->status, 'hasta confirmar, nada cambia');
+        T::true(token($app, 'ana@example.com') !== '');
+        $token = mailToken('ana.nueva@example.com', 'Confirma tu nuevo email');
+        $c = call($app, 'POST', '/auth/email/confirm', ['token' => $token]);
+        T::same([200, 'ana.nueva@example.com', null], [$c->status, data($c, 'user', 'email'),
+            data($c, 'user', 'pending_email')], $c->body);
+        T::true(is_int(data($c, 'user', 'email_verified_at')));
+        T::same(401, call($app, 'GET', '/me', token: $old)->status, 'confirmar cierra las sesiones');
+        T::same(400, call($app, 'POST', '/auth/email/confirm', ['token' => $token])->status, 'un solo uso');
+        T::true(token($app, 'ana.nueva@example.com') !== '' && token($app, 'ana@example.com') === '');
+    },
+    'confirmar un email que otro registró entretanto: 409 y el enlace sigue sirviendo' => function () use (
+        $current,
+    ): void {
+        [$app, $db] = authApp();
+        [, $old] = register($app, 'ana@example.com');
+        call($app, 'PATCH', '/me', ['email' => 'nueva@example.com', ...$current], $old);
+        $token = mailToken('nueva@example.com', 'Confirma tu nuevo email');
+        register($app, 'nueva@example.com');
+        T::same(409, call($app, 'POST', '/auth/email/confirm', ['token' => $token])->status);
+        T::same(1, $db->table('auth_tokens')->where('kind', 'email_change')->count());
     },
 ];

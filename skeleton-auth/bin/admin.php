@@ -5,7 +5,8 @@ declare(strict_types=1);
 // Uso: php bin/admin.php <email> [nombre] [--promote]
 //      php bin/admin.php <email> --token [--days=30]
 // Crea un admin; si el email ya existe, solo con --promote: lo hace admin, le pone la contraseña nueva y cierra
-// sus sesiones. La contraseña se lee de STDIN, sin eco si es una terminal: echo "$PASS" | php bin/admin.php …
+// sus sesiones. En los dos casos el email queda verificado.
+// La contraseña se lee de STDIN, sin eco si es una terminal: echo "$PASS" | php bin/admin.php …
 // --token emite un token de larga duración (1-90 días) para un asistente de IA (dot mcp, DOT_TOKEN) con los roles
 // del usuario; se revoca como cualquier sesión: logout, POST /users/{id}/revoke o cambio de contraseña.
 
@@ -81,11 +82,12 @@ try {
         $db->transaction(function () use ($users, $account, $password): void {
             $users->update($account['id'], ['roles' => [...$account['roles'], 'admin'], 'password' => $password]);
             $users->bump($account['id']);
+            $users->markVerified($account['id']);
         });
         fwrite(STDOUT, "$email ahora es admin; contraseña nueva y sesiones cerradas\n");
         exit(0);
     }
-    $users->create($email, $args[1] ?? explode('@', $email)[0], $password, ['user', 'admin']);
+    $users->create($email, $args[1] ?? explode('@', $email)[0], $password, ['user', 'admin'], verified: true);
     fwrite(STDOUT, "Admin $email creado\n");
 } catch (Fail $e) {
     $details = array_merge(...array_values(array_filter($e->details, is_array(...))));

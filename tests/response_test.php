@@ -29,4 +29,20 @@ return [
         T::same('GET, HEAD', $r->header('allow'));
         T::same(['error' => ['status' => 405, 'code' => 'method_not_allowed', 'message' => 'Method Not Allowed', 'details' => ['allow' => ['GET', 'HEAD']]]], $r->data());
     },
+    'after: inmutable; emit() envía el cuerpo y luego ejecuta las tareas; un fallo no para las demás' => function (): void {
+        $log = [];
+        $base = Response::json(['ok' => true]);
+        $r = $base->after(function () use (&$log): void {
+            $log[] = 'a';
+            throw new RuntimeException('secreto');
+        })->after(function () use (&$log): void { $log[] = 'b'; })->withHeader('x-a', '1');
+        $base->runAfter();
+        T::same([], $log, 'el original no tiene tareas');
+        $old = ini_set('error_log', '/dev/null');
+        ob_start();
+        $r->emit();
+        $out = (string) ob_get_clean();
+        ini_set('error_log', (string) $old);
+        T::same(['{"ok":true}', ['a', 'b']], [$out, $log]);
+    },
 ];

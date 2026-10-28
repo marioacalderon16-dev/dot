@@ -14,7 +14,9 @@ use Dot\Fail;
  * - e: email desde cualquier IP, AUTH_MAX_EMAIL; solo frena a quien ya falló desde su IP, para que un tercero
  *   no pueda bloquear la cuenta: el dueño entra desde una IP limpia con su contraseña;
  * - i: IP con cualquier email, AUTH_MAX_IP;
- * - r: registros por IP, AUTH_MAX_REGISTER.
+ * - r: registros por IP, AUTH_MAX_REGISTER;
+ * - <tipo>:i: y <tipo>:e: peticiones de correo o de token (verify, forgot, reset…) por IP (AUTH_MAX_MAIL_IP, 429)
+ *   y por email (AUTH_MAX_MAIL: sin 429, solo deja de enviar, para que un tercero no bloquee a la víctima).
  * El intento se apunta ANTES de comprobar el hash y se cuenta después: N peticiones en paralelo no pasan del máximo.
  */
 final readonly class LoginThrottle
@@ -47,10 +49,28 @@ final readonly class LoginThrottle
     }
 
     /** registro: cuenta antes de calcular el hash; 429 a partir de AUTH_MAX_REGISTER por IP */
-    public function register(string $ip): void
+    public function register(string $ip): void { $this->limit("r:$ip", $this->int('AUTH_MAX_REGISTER', 10)); }
+
+    /**
+     * $kind (verify, forgot…): 429 por IP; se cuenta antes de hacer nada. Devuelve false si $email pasó su límite:
+     * quien llama responde lo mismo sin enviar el correo.
+     */
+    public function mail(string $kind, string $ip, ?string $email = null): bool
     {
-        $key = "r:$ip";
-        $max = $this->int('AUTH_MAX_REGISTER', 10);
+        $this->limit("$kind:i:$ip", $this->int('AUTH_MAX_MAIL_IP', 20));
+        try {
+            $key = $email === null ? null : "$kind:e:" . hash('sha256', Users::normalize($email));
+            $key === null || $this->limit($key, $this->int('AUTH_MAX_MAIL', 3));
+            return true;
+        } catch (Fail $e) {
+            $e->status === 429 || throw $e;
+            return false;
+        }
+    }
+
+    /** apunta un uso de $key; 429 si ya hay $max en la ventana (también si pierde la carrera) */
+    private function limit(string $key, int $max): void
+    {
         $this->deny($key, $max);
         $attempt = $this->record([$key]);
         if ($this->count($key) > $max) {
