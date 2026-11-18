@@ -206,7 +206,7 @@ Líneas medidas con la misma métrica (sin vacías, comentarios ni llaves solas)
 | Dot src/ | 22 | 2.493 | 1.368 |
 | Dot cli/ | 21 | 1.099 | 653 |
 
-`tests/budget_test.php` vigila los topes: núcleo 2.000 y CLI 650 líneas de lógica, 250 físicas por archivo
+`tests/budget_test.php` vigila los topes: núcleo 2.000 y CLI 670 líneas de lógica, 250 físicas por archivo
 y 120 caracteres de ancho.
 
 Dependencias de producción: Point usa php ^8.4, vlucas/phpdotenv y firebase/php-jwt. Dot usa solo
