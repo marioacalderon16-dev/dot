@@ -2,10 +2,10 @@
 
 ## Ahora
 Fases 0–8 del PLAN cerradas: la 8 (plugins con config/plugins.php y plugin de correo dot/mail) ya la usa --auth para verificación de email y recuperación de contraseña.
-Siguiente paso: publicar el paquete para que `composer create-project dot/skeleton` funcione (hoy no está publicado).
+Publicar el paquete queda aplazado; siguiente paso por decidir.
 
 ## Pendientes
-- Publicar el paquete: `composer create-project dot/skeleton` todavía no funciona.
+- Publicar el paquete: `composer create-project dot/skeleton` todavía no funciona (aplazado).
 - README: dice que el tope de la CLI es 650 líneas de lógica; el test y el PLAN usan 670.
 - skeleton-auth: plantillas HTML y correos en otros idiomas (hoy, texto plano en español en `app/Auth/AuthMail.php`).
 
@@ -13,6 +13,7 @@ Siguiente paso: publicar el paquete para que `composer create-project dot/skelet
 - Plugins fuera del núcleo según el PLAN: colas y jobs, scheduler, caché, eventos, connector, asíncrono, scribe, deploy, rate limit avanzado.
 
 ## Cambios
+- 2026-11-17 ESTADO.md creado
 - 2026-10-28 --auth: verificación de email, recuperación de contraseña y cambio de email confirmado, con dot/mail
 - 2026-10-28 fase 8: plugins (config/plugins.php) y plugin de correo dot/mail (log, smtp, resend); tope de la CLI a 670
 - 2026-10-27 dot mcp lee DOT_TOKEN también de .env; --auth trae .mcp.json para Claude Code
