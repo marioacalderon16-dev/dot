@@ -13,6 +13,16 @@ return Endpoint::post('/posts', fn (array $input) => ['inserted' => $db->table('
     ->group('authenticated');
 ```
 
+> **Por ahora es de uso personal.** El repositorio es privado y el paquete no está publicado en Composer.
+> Un proyecto creado con `dot new` usa Dot desde la carpeta local de este repositorio (Composer la enlaza,
+> no la copia): si mueves o borras esta carpeta, o llevas el proyecto a otra máquina, deja de funcionar.
+
+## Qué necesitas
+
+- PHP 8.5 con PDO (`pdo_sqlite` y, para Postgres, `pdo_pgsql`). Compruébalo con `php -v`.
+- [Composer](https://getcomposer.org) 2.
+- Este repositorio en tu máquina. Los comandos de abajo se escriben desde su carpeta.
+
 ## Inicio rápido
 
 ```bash
@@ -232,7 +242,7 @@ Dot no incluye MySQL, colas, scheduler, caché HTTP, eventos, `asyncable`, `Endp
 ## Desarrollo del framework
 
 ```bash
-composer test   # 197 tests, incluido el presupuesto de líneas
+composer test   # 249 tests, incluido el presupuesto de líneas
 composer stan   # PHPStan al nivel máximo
 ```
 
