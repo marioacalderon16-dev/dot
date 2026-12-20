@@ -12,13 +12,13 @@
     "autoload": {
         "psr-4": {
             "Dot\\": "src/",
-            "Dot\\Cli\\": "cli/"
+            "Dot\\Cli\\": "cli/",
+            "Dot\\Mail\\": "plugins/mail/src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Dot\\Tests\\": "tests/",
-            "Dot\\Mail\\": "plugins/mail/src/"
+            "Dot\\Tests\\": "tests/"
         }
     },
     "scripts": {

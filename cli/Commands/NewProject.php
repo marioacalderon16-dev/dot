@@ -9,10 +9,15 @@ use Dot\Cli\Command;
 use Dot\Cli\Io;
 use Dot\Cli\Project;
 
-/** Crea un proyecto desde skeleton/ (+ skeleton-auth/ con --auth), .env con secretos nuevos y composer install. */
+/**
+ * Crea un proyecto desde skeleton/ (+ skeleton-auth/ con --auth), .env con secretos nuevos y composer install.
+ * Dot se descarga de GitHub; con --local se enlaza este checkout (para desarrollar Dot).
+ */
 final readonly class NewProject implements Command
 {
-    public function summary(): string { return 'new <dir> [--auth] [--no-install]  Crea un proyecto'; }
+    private const string REPO = 'https://github.com/marioacalderon16-dev/dot';
+
+    public function summary(): string { return 'new <dir> [--auth] [--local] [--no-install]  Crea un proyecto'; }
 
     public function run(Args $args, Io $io, Project $project): int
     {
@@ -28,7 +33,7 @@ final readonly class NewProject implements Command
             $args->flag('auth') && self::copy("$dot/skeleton-auth", $target);
             is_dir("$target/var") || mkdir("$target/var");
             $new = new Project($target);
-            $new->write('composer.json', self::composer($new, $dot, $args->flag('auth')));
+            $new->write('composer.json', self::composer($new, $dot, $args->flag('local')));
             $name = 'APP_NAME=' . (preg_replace('~[^\w-]~', '-', basename($target)) ?? 'api');
             $env = preg_replace('~^APP_NAME=.*$~m', $name, (string) file_get_contents($new->path('.env.example')));
             $new->write('.env', (string) $env, 0o600);
@@ -83,18 +88,15 @@ final readonly class NewProject implements Command
         }
     }
 
-    /** el del esqueleto + dot/dot (y dot/mail con --auth); desde un checkout local, como repositorios path */
-    private static function composer(Project $new, string $dot, bool $auth): string
+    /** el del esqueleto + dot/dot (trae el plugin de correo): de GitHub, o de este checkout con --local */
+    private static function composer(Project $new, string $dot, bool $local): string
     {
         $json = json_decode((string) file_get_contents($new->path('composer.json')), true, flags: JSON_THROW_ON_ERROR);
         $json = is_array($json) ? $json : [];
-        $json['require'] = ['php' => '^8.5', 'dot/dot' => '*'] + ($auth ? ['dot/mail' => '*@dev'] : []);
-        if (!str_contains($dot, '/vendor/')) {
-            $repos = [['type' => 'path', 'url' => $dot]];
-            $auth && $repos[] = ['type' => 'path', 'url' => "$dot/plugins/mail"];
-            $json += ['repositories' => $repos, 'minimum-stability' => 'dev'];
-            $json['prefer-stable'] = true;
-        }
+        $json['require'] = ['php' => '^8.5', 'dot/dot' => $local ? '*' : 'dev-main'];
+        $repo = $local ? ['type' => 'path', 'url' => $dot] : ['type' => 'vcs', 'url' => self::REPO];
+        $json += ['repositories' => [$repo], 'minimum-stability' => 'dev'];
+        $json['prefer-stable'] = true;
         return json_encode($json, Io::FLAGS) . "\n";
     }
 }

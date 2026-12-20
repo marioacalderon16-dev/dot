@@ -13,31 +13,47 @@ return Endpoint::post('/posts', fn (array $input) => ['inserted' => $db->table('
     ->group('authenticated');
 ```
 
-> **Por ahora es de uso personal.** El repositorio es privado y el paquete no está publicado en Composer.
-> Un proyecto creado con `dot new` usa Dot desde la carpeta local de este repositorio (Composer la enlaza,
-> no la copia): si mueves o borras esta carpeta, o llevas el proyecto a otra máquina, deja de funcionar.
+Cada endpoint es un archivo que declara su ruta, qué datos espera y quién puede usarlo. Dot valida la
+entrada, exige el token, responde los errores con un formato único y genera la documentación OpenAPI y las
+herramientas MCP (para que una IA use la API) a partir de esas mismas declaraciones. Todo el código, los
+comentarios y los mensajes están en español.
+
+Es un proyecto personal y joven: funciona y tiene pruebas, pero no está publicado en Packagist ni tiene
+versiones estables todavía.
 
 ## Qué necesitas
 
-- PHP 8.5 con PDO (`pdo_sqlite` y, para Postgres, `pdo_pgsql`). Compruébalo con `php -v`.
+- PHP 8.5 con PDO (`pdo_sqlite` y, para Postgres, `pdo_pgsql`). Compruébalo con `php -v` y `php -m`.
 - [Composer](https://getcomposer.org) 2.
-- Este repositorio en tu máquina. Los comandos de abajo se escriben desde su carpeta.
+- git.
 
 ## Inicio rápido
 
+Descarga Dot una vez, en cualquier carpeta:
+
 ```bash
-php bin/dot new mi-api
+git clone https://github.com/marioacalderon16-dev/dot.git
+```
+
+Y crea tu proyecto (al lado, por ejemplo):
+
+```bash
+php dot/bin/dot new mi-api
 cd mi-api
 vendor/bin/dot call GET /health   # {"ok":true}
 vendor/bin/dot serve              # http://127.0.0.1:8000
 ```
+
+`dot new` copia el esqueleto, genera los secretos en `.env` e instala Dot con Composer **desde GitHub**: el
+proyecto no depende de la carpeta `dot/` que clonaste, y funciona en otra máquina o en Docker.
+Para desarrollar Dot mismo, `--local` enlaza tu copia en lugar de descargarla.
 
 `.env.example` trae `APP_DEBUG=0`; para desarrollo local pon `APP_DEBUG=1` en tu `.env` (errores con causa y traza).
 
 ### Con usuarios y login: `--auth`
 
 ```bash
-php bin/dot new mi-api --auth
+php dot/bin/dot new mi-api --auth
 cd mi-api && vendor/bin/dot migrate
 echo "$ADMIN_PASSWORD" | php bin/admin.php admin@example.com             # crea el admin
 echo "$NUEVA" | php bin/admin.php ana@example.com --promote               # promueve a uno existente
@@ -64,8 +80,7 @@ responde el preflight `OPTIONS` con 204 antes de rutas y auth (Allow-Methods, Al
 Content-Type, Idempotency-Key`, Max-Age 600) y añade `Access-Control-Allow-Origin` solo a los orígenes de la
 lista, más `Vary: Origin`. Sin credenciales: la auth va por `Authorization: Bearer`. Vacía, CORS no se activa.
 
-De cero a la primera respuesta 200 en unos 4 s. `composer create-project dot/skeleton` todavía no
-funciona: el paquete no está publicado.
+`composer create-project dot/skeleton` todavía no funciona: el paquete no está publicado en Packagist.
 
 ## Qué incluye
 
@@ -117,7 +132,7 @@ Un fallo en cualquier paso corta la cadena con una respuesta de error.
 
 | Comando | Qué hace |
 |---|---|
-| `new <dir> [--auth] [--no-install]` | Crea un proyecto nuevo (`--auth`: usuarios, login y admin) |
+| `new <dir> [--auth] [--local] [--no-install]` | Crea un proyecto nuevo (`--auth`: usuarios, login y admin; `--local`: enlaza esta copia de Dot en vez de descargarla) |
 | `serve [--host=] [--port=]` | Arranca el servidor de desarrollo |
 | `call METHOD /ruta [json\|-] [--token=] [--as=ID --roles=a,b]` | Llama a una ruta en proceso |
 | `routes [--json] [--mcp]` | Lista las rutas (o solo las herramientas MCP) |
@@ -194,7 +209,7 @@ final readonly class AuditPurge implements Dot\Cli\Command
 - Al desplegar, ejecuta `vendor/bin/dot cache` (o no versiones `var/cache`): si un plugin cambia de versión sin
   cambiar la lista, la caché de rutas no se entera (solo se recompila sola si cambia la lista de orígenes).
 
-El primero es [`plugins/mail`](plugins/mail/README.md) (correo por log, SMTP o Resend). Sus tests se ejecutan
+El primero es [`plugins/mail`](plugins/mail/README.md) (correo por log, SMTP o Resend), incluido en `dot/dot`. Sus tests se ejecutan
 con los del framework (`composer test` incluye `plugins/*/tests`).
 
 ## Seguridad por defecto

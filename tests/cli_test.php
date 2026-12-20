@@ -129,13 +129,14 @@ return [
         T::true(str_contains($err, 'Opción desconocida «--jsn». ¿Quisiste decir «--json»?'), $err);
     },
 
-    'new: copia el esqueleto, composer.json con path repository y .env con secretos 0600' => fn () => withProject(
+    'new: copia el esqueleto, composer.json con Dot de GitHub y .env con secretos 0600' => fn () => withProject(
         function (string $dir): void {
             T::true(is_file("$dir/endpoints/health.php") && is_file("$dir/tests/health_test.php"));
             T::true(is_file("$dir/database/migrations/.gitkeep") && is_dir("$dir/var"));
             T::true(!is_file("$dir/config/auth.php") && !is_dir("$dir/app/Auth"), 'sin --auth no copia skeleton-auth');
             $composer = json_decode((string) file_get_contents("$dir/composer.json"), true);
-            T::same([['type' => 'path', 'url' => dirname(__DIR__)]], dig($composer, 'repositories'));
+            T::same([['type' => 'vcs', 'url' => 'https://github.com/marioacalderon16-dev/dot']], dig($composer, 'repositories'));
+            T::same('dev-main', dig($composer, 'require', 'dot/dot'));
             T::same(['dev', true], [dig($composer, 'minimum-stability'), dig($composer, 'prefer-stable')]);
             $env = (string) file_get_contents("$dir/.env");
             T::same(1, preg_match('~^JWT_SECRET=[\w-]{43}$~m', $env), $env);
@@ -145,10 +146,10 @@ return [
         },
     ),
 
-    'new --auth: copia skeleton-auth encima del esqueleto' => function (): void {
+    'new --auth --local: copia skeleton-auth y enlaza este checkout' => function (): void {
         $dir = sys_get_temp_dir() . '/dot-cli-' . bin2hex(random_bytes(4));
         try {
-            [$code, , $err] = dot(sys_get_temp_dir(), ['new', $dir, '--auth', '--no-install']);
+            [$code, , $err] = dot(sys_get_temp_dir(), ['new', $dir, '--auth', '--local', '--no-install']);
             T::same(0, $code, $err);
             foreach (['config/auth.php', 'app/Auth/Users.php', 'bin/admin.php', 'endpoints/health.php'] as $f) {
                 T::true(is_file("$dir/$f"), "falta $f");
@@ -159,8 +160,8 @@ return [
             T::true(str_contains($env, 'TRUST_PROXY_HOPS=0') && str_contains($env, 'APP_DEBUG=0'), $env);
             T::same(1, preg_match('~^JWT_SECRET=[\w-]{43}$~m', $env), $env);
             $composer = json_decode((string) file_get_contents("$dir/composer.json"), true);
-            T::same('*@dev', dig($composer, 'require', 'dot/mail'));
-            T::same(dirname(__DIR__) . '/plugins/mail', dig($composer, 'repositories', '1', 'url'));
+            T::same(['php' => '^8.5', 'dot/dot' => '*'], dig($composer, 'require'), 'el correo viene en dot/dot');
+            T::same([['type' => 'path', 'url' => dirname(__DIR__)]], dig($composer, 'repositories'));
         } finally {
             exec('rm -rf ' . escapeshellarg($dir));
         }

@@ -4,16 +4,8 @@ Plugin de correo para Dot: servicio `mailer` y comando `dot mail:test <email>`. 
 
 ## Activarlo
 
-```bash
-composer require dot/mail
-```
-
-Desde un checkout local de Dot, con un repositorio path:
-
-```bash
-composer config repositories.mail path ../dot/plugins/mail
-composer require "dot/mail:*@dev"
-```
+Viene incluido en `dot/dot`: no hay que instalar nada. Basta con añadirlo a `config/plugins.php`
+(un proyecto creado con `dot new --auth` ya lo trae):
 
 ```php
 <?php // config/plugins.php (solo el return)
