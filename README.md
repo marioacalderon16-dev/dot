@@ -33,6 +33,7 @@ Descarga Dot una vez, en cualquier carpeta:
 
 ```bash
 git clone https://github.com/marioacalderon16-dev/dot.git
+cd dot && composer install --no-dev && cd ..
 ```
 
 Y crea tu proyecto (al lado, por ejemplo):
